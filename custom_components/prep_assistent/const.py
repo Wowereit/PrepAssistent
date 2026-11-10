@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 DOMAIN = "prep_assistent"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 SAVE_DELAY = 1
+
+PRODUCTS_STORAGE_KEY = f"{DOMAIN}.products"
+# Open Food Facts verlangt einen aussagekräftigen User-Agent
+USER_AGENT = f"PrepAssistent/{VERSION} (https://github.com/anderlin/PrepAssistent)"
 
 # Optionen
 CONF_WARNING_DAYS = "warning_days"

@@ -8,9 +8,11 @@
 const { I18n, esc, addDays, localeOf, FALLBACK_LANGUAGE } = await import(
   new URL(`./prep-common.js${new URL(import.meta.url).search}`, import.meta.url)
 );
+const VERSION_QUERY = new URL(import.meta.url).search;
 const DIALOG_UNITS = ["pcs", "kg", "g", "l", "ml", "pack", "can", "jar", "bottle", "roll", "tube", "pair"];
 const EMPTY_FILTER = { text: "", category: "", status: "", location: "", shopping: false };
 const NO_LOCATION = "\u0000";
+const NEW_ITEM = "__new";
 
 class PrepAssistentPanel extends HTMLElement {
   constructor() {
@@ -38,6 +40,11 @@ class PrepAssistentPanel extends HTMLElement {
     if (this._menuButton) this._menuButton.hass = hass;
     if (first) this._init();
     else if (this._initialized && this._localeOf(hass) !== this._locale) this._changeLanguage();
+  }
+
+  set route(route) {
+    this._route = route;
+    if (this._data) this._checkScanParam();
   }
 
   set narrow(narrow) {
@@ -85,6 +92,16 @@ class PrepAssistentPanel extends HTMLElement {
     }
     if (this._listId && !this._data.lists.some((l) => l.id === this._listId)) this._listId = "";
     this._render();
+    this._checkScanParam();
+  }
+
+  /** Die Lovelace-Karte öffnet das Panel mit ?scan=1, um direkt zu scannen. */
+  _checkScanParam() {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("scan") !== "1") return;
+    url.searchParams.delete("scan");
+    history.replaceState(history.state, "", url);
+    this._startScan();
   }
 
   async _loadTemplates(reload = false) {
@@ -190,7 +207,7 @@ class PrepAssistentPanel extends HTMLElement {
       if (f.status === "missing" && !(item.missing > 0)) return false;
       if (f.status && f.status !== "missing" && item.status !== f.status) return false;
       if (f.location === NO_LOCATION ? item.location : f.location && item.location?.toLowerCase() !== f.location.toLowerCase()) return false;
-      if (text && !`${item.name} ${item.location} ${item.notes}`.toLowerCase().includes(text)) return false;
+      if (text && !`${item.name} ${item.location} ${item.notes} ${item.barcode || ""}`.toLowerCase().includes(text)) return false;
       return true;
     });
   }
@@ -204,10 +221,12 @@ class PrepAssistentPanel extends HTMLElement {
         <span id="menu"></span>
         <div class="main-title">PrepAssistent</div>
         <div class="toolbar-info" id="toolbar-info"></div>
+        <button class="icon-btn toolbar-btn" data-action="scan" title="${esc(this._t("scan.title"))}"><ha-icon icon="mdi:barcode-scan"></ha-icon></button>
       </div>
       <nav class="tabs" id="tabs"></nav>
       <main id="content"><div class="loading">${esc(this._t("panel.loading"))}</div></main>
       <div id="dialog"></div>
+      <div id="scanner"></div>
     `;
     this._menuButton = document.createElement("ha-menu-button");
     this._menuButton.hass = this._hass;
@@ -470,6 +489,7 @@ class PrepAssistentPanel extends HTMLElement {
         }
         <label class="toggle"><input type="checkbox" data-filter="shopping" ${f.shopping ? "checked" : ""}> ${t("stock.shopping_list")}</label>
         <button class="${this._selecting ? "active" : ""}" data-action="toggle-select"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon>${t(this._selecting ? "stock.done" : "stock.select")}</button>
+        <button data-action="scan"><ha-icon icon="mdi:barcode-scan"></ha-icon>${t("scan.button")}</button>
         <button class="primary" data-action="add-item"><ha-icon icon="mdi:plus"></ha-icon>${t("stock.add_item")}</button>
       </div>
       <div id="item-table"></div>`;
@@ -826,7 +846,7 @@ class PrepAssistentPanel extends HTMLElement {
 
   // ------------------------------------------------------------- Dialoge
 
-  _openItemDialog(mode, item) {
+  _openItemDialog(mode, item, prefill = null) {
     const t = (key, params) => esc(this._t(key, params));
     const today = this._data.today;
     const listId = item?.list_id || this._listId || this._data.lists[0]?.id;
@@ -847,11 +867,12 @@ class PrepAssistentPanel extends HTMLElement {
       v.unit = this._t("unit.pcs");
       v.quantity = 1;
       v.purchase_date = today;
+      if (prefill) Object.assign(v, prefill);
     }
     const titles = { create: "dialog.add_item", edit: "dialog.edit_item", buy: "dialog.buy_item", duplicate: "dialog.duplicate_item" };
     this._dialog = { kind: "item", mode, itemId: mode === "edit" || mode === "buy" ? item.id : null };
-    const extras = ["shelf_life_days", "opened_date", "opened_shelf_life_days", "kcal_per_unit", "water_per_unit"];
-    const openExtras = mode === "edit" && extras.some((k) => v[k] !== null && v[k] !== undefined && v[k] !== "");
+    const extras = ["shelf_life_days", "opened_date", "opened_shelf_life_days", "kcal_per_unit", "water_per_unit", "barcode"];
+    const openExtras = (mode === "edit" || prefill) && extras.some((k) => v[k] !== null && v[k] !== undefined && v[k] !== "");
     this._showDialog(
       this._t(titles[mode]),
       `
@@ -871,7 +892,10 @@ class PrepAssistentPanel extends HTMLElement {
           <label>${t("dialog.shelf_life_days")}<input name="shelf_life_days" type="number" min="0" step="1" value="${v.shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.opened_shelf_life_days")}<input name="opened_shelf_life_days" type="number" min="0" step="1" value="${v.opened_shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.opened_date")}<input name="opened_date" type="date" value="${esc(v.opened_date)}"></label>
-          <span></span>
+          <label>${t("scan.barcode")}
+            <div class="icon-input"><input name="barcode" maxlength="64" autocomplete="off" value="${esc(v.barcode)}" placeholder="${t("dialog.optional")}">
+            <button type="button" class="icon-btn" data-action="scan-field" title="${t("scan.scan_field")}"><ha-icon icon="mdi:barcode-scan"></ha-icon></button></div>
+          </label>
           <label>${t("dialog.kcal_per_unit")}<input name="kcal_per_unit" type="number" min="0" step="any" value="${v.kcal_per_unit ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.water_per_unit")}<input name="water_per_unit" type="number" min="0" step="any" value="${v.water_per_unit ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <div class="span2 sub">${t("dialog.range_help")}</div>
@@ -893,7 +917,7 @@ class PrepAssistentPanel extends HTMLElement {
     );
   }
 
-  _showDialog(title, fields) {
+  _showDialog(title, fields, actions = null) {
     this.shadowRoot.getElementById("dialog").innerHTML = `
       <div class="overlay" data-overlay>
         <form class="dialog" id="dialog-form" novalidate>
@@ -902,6 +926,7 @@ class PrepAssistentPanel extends HTMLElement {
           <div class="form-error" id="form-error"></div>
           <div class="row-actions end">
             <button type="button" data-action="close-dialog">${esc(this._t("dialog.cancel"))}</button>
+            ${actions ?? ""}
             <button type="submit" class="primary">${esc(this._t("dialog.save"))}</button>
           </div>
         </form>
@@ -915,8 +940,10 @@ class PrepAssistentPanel extends HTMLElement {
   }
 
   async _onSubmit(ev) {
-    ev.preventDefault();
     const form = ev.target;
+    // Formulare des Scanner-Overlays behandelt der Scanner selbst
+    if (form.id !== "dialog-form") return;
+    ev.preventDefault();
     const errorEl = this.shadowRoot.getElementById("form-error");
     if (!form.checkValidity()) {
       errorEl.textContent = this._t("dialog.check_required");
@@ -925,6 +952,10 @@ class PrepAssistentPanel extends HTMLElement {
     }
     const data = Object.fromEntries(new FormData(form).entries());
     const d = this._dialog;
+    if (d.kind === "scan") {
+      await this._submitScan(data, ev.submitter?.dataset.next === "1");
+      return;
+    }
     try {
       if (d.kind === "list") {
         if (d.listId) {
@@ -964,6 +995,7 @@ class PrepAssistentPanel extends HTMLElement {
           opened_shelf_life_days: optional(data.opened_shelf_life_days),
           kcal_per_unit: optional(data.kcal_per_unit),
           water_per_unit: optional(data.water_per_unit),
+          barcode: data.barcode?.replace(/\s+/g, "") || null,
         };
         if (d.itemId) {
           await this._hass.callWS({ type: "prep_assistent/item/update", item_id: d.itemId, ...payload });
@@ -975,8 +1007,10 @@ class PrepAssistentPanel extends HTMLElement {
       errorEl.textContent = this._errText(err);
       return;
     }
+    const scanNext = d.scanNext;
     this._closeDialog();
     this._toast(this._t("toast.saved"));
+    if (scanNext) this._startScan();
   }
 
   // ------------------------------------------------------------ Events
@@ -1054,6 +1088,18 @@ class PrepAssistentPanel extends HTMLElement {
         break;
       case "close-dialog":
         this._closeDialog();
+        break;
+      case "scan":
+        this._startScan();
+        break;
+      case "scan-field": {
+        const code = await this._scanCode();
+        const input = this.shadowRoot.querySelector("#dialog-form input[name=barcode]");
+        if (code && input) input.value = code;
+        break;
+      }
+      case "scan-consume":
+        await this._consumeScanned();
         break;
       case "open-item": {
         const opened = await this._ws({ type: "prep_assistent/item/open", item_id: id }).catch(() => null);
@@ -1154,6 +1200,10 @@ class PrepAssistentPanel extends HTMLElement {
 
   _onInput(ev) {
     const el = ev.target;
+    if (el.dataset?.scanTarget !== undefined) {
+      this._updateScanForm();
+      return;
+    }
     if (el.dataset && "iconPreview" in el.dataset) {
       this.shadowRoot.getElementById("icon-preview")?.setAttribute("icon", el.value.trim() || "mdi:tag");
       return;
@@ -1187,6 +1237,153 @@ class PrepAssistentPanel extends HTMLElement {
         this._tpl[key] = el.value;
       }
     }
+  }
+
+  // ------------------------------------------------------------- Scannen
+
+  /** Öffnet den Scanner und liefert den gelesenen Code (oder null). */
+  async _scanCode() {
+    if (this._scanning) return null;
+    this._scanning = true;
+    try {
+      const { BarcodeScanner } = await import(new URL(`./prep-scanner.js${VERSION_QUERY}`, import.meta.url));
+      const scanner = new BarcodeScanner({ hass: this._hass, i18n: this._i18n, host: this.shadowRoot.getElementById("scanner") });
+      return await scanner.scan();
+    } catch (err) {
+      this._toast(this._t("toast.error", { error: this._errText(err) }));
+      return null;
+    } finally {
+      this._scanning = false;
+    }
+  }
+
+  async _startScan() {
+    if (!this._data) return;
+    if (!this._data.lists.length) {
+      this._openListDialog(null);
+      return;
+    }
+    const code = await this._scanCode();
+    if (!code) return;
+    this._toast(this._t("scan.looking_up", { code }));
+    let res;
+    try {
+      res = await this._hass.callWS({ type: "prep_assistent/barcode/lookup", barcode: code, language: this._lang });
+    } catch (err) {
+      this._toast(this._t("scan.lookup_failed", { error: this._errText(err) }));
+      return;
+    }
+    this._openScanDialog(res);
+  }
+
+  _openScanDialog(res) {
+    const t = (key, params) => esc(this._t(key, params));
+    const p = res.product;
+    const title = res.items[0]?.name || res.defaults.name;
+    const meta = [p?.brand, p?.quantity_text].filter(Boolean).map(esc).join(" · ");
+    const source = res.source ? t(`scan.source.${res.source}`) : "";
+    let note = "";
+    if (!res.found) note = res.offline ? t("scan.offline") : t("scan.unknown");
+    const option = (i) =>
+      `<option value="${i.id}">${esc(i.name)} – ${this._fmtNum(i.quantity)} ${esc(i.unit)}${i.missing > 0 ? ` (${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })})` : ""} · ${esc(i.list_name)}${i.effective_expiry ? ` · ${this._fmtDate(i.effective_expiry)}` : ""}</option>`;
+    const groups = [
+      res.items.length ? `<optgroup label="${t("scan.group_stock")}">${res.items.map(option).join("")}</optgroup>` : "",
+      res.suggestions.length ? `<optgroup label="${t("scan.group_suggestions")}">${res.suggestions.map(option).join("")}</optgroup>` : "",
+    ].join("");
+    // Vorauswahl: vorhandene Charge, sonst ein Artikel der Einkaufsliste, sonst neu
+    const preselect = res.items[0]?.id || res.suggestions.find((i) => i.missing > 0)?.id || NEW_ITEM;
+    this._dialog = { kind: "scan", lookup: res };
+    this._showDialog(
+      this._t("scan.result_title"),
+      `
+      <div class="span2 scan-head">
+        ${p?.image_url ? `<img src="${esc(p.image_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<ha-icon icon="mdi:barcode"></ha-icon>`}
+        <div class="grow">
+          ${title ? `<div class="title">${esc(title)}</div>` : ""}
+          ${meta ? `<div class="sub">${meta}</div>` : ""}
+          <div class="sub"><code>${esc(res.barcode)}</code>${source ? ` · ${source}` : ""}</div>
+        </div>
+      </div>
+      ${note ? `<div class="span2 scan-note">${note}</div>` : ""}
+      <label class="span2">${t("scan.target")}
+        <select name="target" data-scan-target>
+          ${groups}
+          <option value="${NEW_ITEM}">${t("scan.new_item")}</option>
+        </select>
+      </label>
+      <label>${t("scan.packs")}<input name="packs" type="number" min="0.001" step="any" required value="1"></label>
+      <label>${t("dialog.expiry_date")}<input name="expiry_date" type="date"><span class="sub" id="scan-expiry-hint"></span></label>`,
+      `<button type="button" data-action="scan-consume" id="scan-consume" hidden><ha-icon icon="mdi:minus-circle-outline"></ha-icon>${t("scan.consume")}</button>
+       <button type="submit" data-next="1"><ha-icon icon="mdi:barcode-scan"></ha-icon>${t("scan.save_next")}</button>`,
+    );
+    const select = this.shadowRoot.querySelector("#dialog-form select[name=target]");
+    select.value = preselect;
+    this._updateScanForm();
+  }
+
+  _scanTarget() {
+    const id = this.shadowRoot.querySelector("#dialog-form select[name=target]")?.value;
+    return id && id !== NEW_ITEM ? this._data.items.find((i) => i.id === id) || null : null;
+  }
+
+  /** Ablaufdatum aus der Haltbarkeit vorschlagen, „Entnehmen“ nur bei Bestand zeigen. */
+  _updateScanForm() {
+    const form = this.shadowRoot.getElementById("dialog-form");
+    const d = this._dialog;
+    if (!form || d?.kind !== "scan") return;
+    const item = this._scanTarget();
+    const shelf = item ? item.shelf_life_days : d.lookup.defaults.shelf_life_days;
+    form.elements.expiry_date.value = shelf ? addDays(this._data.today, shelf) : "";
+    const hint = item?.quantity > 0 && item.expiry_date ? this._t("scan.expiry_hint", { date: this._fmtDate(item.expiry_date) }) : "";
+    this.shadowRoot.getElementById("scan-expiry-hint").textContent = hint;
+    this.shadowRoot.getElementById("scan-consume").hidden = !(item?.quantity > 0);
+  }
+
+  async _submitScan(data, scanNext) {
+    const res = this._dialog.lookup;
+    const packs = Number(data.packs || 1);
+    if (data.target === NEW_ITEM || !data.target) {
+      this._closeDialog();
+      this._openItemDialog("create", null, {
+        ...res.defaults,
+        quantity: packs,
+        expiry_date: data.expiry_date || "",
+      });
+      this._dialog.scanNext = scanNext;
+      return;
+    }
+    let result;
+    try {
+      result = await this._hass.callWS({
+        type: "prep_assistent/barcode/add",
+        barcode: res.barcode,
+        item_id: data.target,
+        packs,
+        ...(data.expiry_date ? { expiry_date: data.expiry_date } : {}),
+      });
+    } catch (err) {
+      this.shadowRoot.getElementById("form-error").textContent = this._errText(err);
+      return;
+    }
+    this._closeDialog();
+    const params = { amount: this._fmtNum(result.amount), unit: result.unit, name: result.item.name };
+    this._toast(this._t(result.new_batch ? "scan.new_batch" : "scan.added", params));
+    if (scanNext) this._startScan();
+  }
+
+  async _consumeScanned() {
+    const item = this._scanTarget();
+    const packs = Number(this.shadowRoot.querySelector("#dialog-form input[name=packs]")?.value || 1);
+    if (!item) return;
+    const res = await this._ws({
+      type: "prep_assistent/barcode/consume",
+      barcode: this._dialog.lookup.barcode,
+      item_id: item.id,
+      packs,
+    }).catch(() => null);
+    if (!res) return;
+    this._closeDialog();
+    this._toast(this._t("scan.consumed", { amount: this._fmtNum(res.amount), unit: res.unit, name: res.item.name }));
   }
 
   async _applyTemplate() {
@@ -1236,6 +1433,8 @@ const STYLES = `
     border-bottom: var(--app-header-border-bottom, none);
   }
   .main-title { font-size: 20px; flex: 1; margin-left: 4px; }
+  .toolbar-btn { color: inherit; }
+  .toolbar-btn:hover { background: rgba(255,255,255,.12); }
   .toolbar-info { font-size: 13px; opacity: .8; }
   .tabs {
     display: flex; gap: 4px; padding: 0 12px; overflow-x: auto;
@@ -1409,6 +1608,13 @@ const STYLES = `
   .icon-placeholder { width: 36px; }
   .icon-input { display: flex; align-items: center; gap: 8px; }
   .icon-input ha-icon { color: var(--primary-color); }
+  .icon-input input { flex: 1; min-width: 0; }
+  .scan-head { display: flex; align-items: center; gap: 12px; }
+  .scan-head img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: #fff; flex: none; }
+  .scan-head > ha-icon { --mdc-icon-size: 40px; color: var(--secondary-text-color); }
+  .scan-note { font-size: 13px; padding: 8px 12px; border-radius: 8px; border-left: 4px solid var(--pa-info);
+    background: color-mix(in srgb, var(--pa-info) 10%, transparent); }
+  .row-actions button[hidden] { display: none; }
   details.more { border-top: 1px solid var(--divider-color); padding-top: 8px; }
   details.more summary { cursor: pointer; font-size: 14px; color: var(--primary-color); margin-bottom: 8px; }
 

@@ -17,13 +17,14 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
 from .manager import PrepError, PrepManager
-from .schemas import DAYS, ITEM_FIELDS, NAME, PERSONS, QUANTITY
+from .schemas import DAYS, ITEM_FIELDS, NAME, PACKS, PERSONS, QUANTITY, barcode, iso_date
 
 SERVICE_ADD_ITEM = "add_item"
 SERVICE_CONSUME_ITEM = "consume_item"
 SERVICE_APPLY_TEMPLATE = "apply_template"
 SERVICE_CHECK_EXPIRY = "check_expiry"
 SERVICE_RELOAD_TEMPLATES = "reload_templates"
+SERVICE_ADD_BARCODE = "add_barcode"
 
 # Marker vergleichen nur den Schlüssel, daher "name" vorher entfernen statt überschreiben
 ADD_ITEM_SCHEMA = vol.Schema(
@@ -37,8 +38,17 @@ CONSUME_ITEM_SCHEMA = vol.Schema(
     {
         vol.Exclusive("item_id", "item"): str,
         vol.Exclusive("name", "item"): NAME,
+        vol.Exclusive("barcode", "item"): barcode,
         vol.Optional("list"): str,
         vol.Optional("amount", default=1): QUANTITY,
+    }
+)
+ADD_BARCODE_SCHEMA = vol.Schema(
+    {
+        vol.Required("barcode"): barcode,
+        vol.Optional("amount", default=1): PACKS,
+        vol.Optional("list"): str,
+        vol.Optional("expiry_date"): iso_date,
     }
 )
 APPLY_TEMPLATE_SCHEMA = vol.Schema(
@@ -89,23 +99,27 @@ def async_register(hass: HomeAssistant) -> None:
         manager = _manager(hass)
         item_id = call.data.get("item_id")
         if item_id is None:
-            name = call.data.get("name")
-            if name is None:
+            name, code = call.data.get("name"), call.data.get("barcode")
+            if name is None and code is None:
                 raise _error(manager, "item_or_name")
             list_id = _resolve_list(manager, call.data["list"])["id"] if "list" in call.data else None
+
+            def wanted(item: dict[str, Any]) -> bool:
+                if code is not None:
+                    return item.get("barcode") == code
+                return item["name"].lower() == name.lower()
+
             # Bei mehreren Chargen zuerst die, die am frühesten abläuft
             candidates = sorted(
                 (
                     i
                     for i in manager.items.values()
-                    if i["name"].lower() == name.lower()
-                    and i["quantity"] > 0
-                    and (list_id is None or i["list_id"] == list_id)
+                    if wanted(i) and i["quantity"] > 0 and (list_id is None or i["list_id"] == list_id)
                 ),
                 key=lambda i: i["expiry_date"] or "9999-12-31",
             )
             if not candidates:
-                raise _error(manager, "no_stock", name=name)
+                raise _error(manager, "no_stock", name=name or code)
             item_id = candidates[0]["id"]
         try:
             item = manager.adjust_item(item_id, -call.data["amount"])
@@ -128,6 +142,28 @@ def async_register(hass: HomeAssistant) -> None:
         except PrepError as err:
             raise ServiceValidationError(manager.error_text(err)) from err
 
+    async def add_barcode(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass)
+        list_ref = call.data.get("list")
+        list_id = _resolve_list(manager, list_ref)["id"] if list_ref else None
+        try:
+            result = await manager.async_add_barcode(
+                call.data["barcode"], call.data["amount"], list_id, call.data.get("expiry_date")
+            )
+        except PrepError as err:
+            raise ServiceValidationError(manager.error_text(err)) from err
+        item = result["item"]
+        return {
+            "item_id": item["id"],
+            "name": item["name"],
+            "quantity": item["quantity"],
+            "added": result["amount"],
+            "unit": item["unit"],
+            "created": result["created"],
+            "known": result["known"],
+            "new_batch": result["new_batch"],
+        }
+
     async def check_expiry(call: ServiceCall) -> ServiceResponse:
         return await _manager(hass).async_check_expiry()
 
@@ -146,6 +182,9 @@ def async_register(hass: HomeAssistant) -> None:
         apply_template,
         APPLY_TEMPLATE_SCHEMA,
         SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_ADD_BARCODE, add_barcode, ADD_BARCODE_SCHEMA, SupportsResponse.OPTIONAL
     )
     hass.services.async_register(
         DOMAIN, SERVICE_CHECK_EXPIRY, check_expiry, vol.Schema({}), SupportsResponse.OPTIONAL

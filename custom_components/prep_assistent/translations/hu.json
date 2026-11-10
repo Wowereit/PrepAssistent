@@ -134,6 +134,10 @@
         "notes": {
           "name": "Megjegyzések",
           "description": "Szabad szöveg."
+        },
+        "barcode": {
+          "name": "Vonalkód",
+          "description": "A termék opcionális EAN/UPC vonalkódja."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Mennyiség",
           "description": "Felhasznált mennyiség."
+        },
+        "barcode": {
+          "name": "Vonalkód",
+          "description": "Az azonosító alternatívája: a tétel vonalkódja."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Lista",
           "description": "Meglévő lista (név/azonosító) vagy új lista neve."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Hozzáadás vonalkóddal",
+      "description": "Termék hozzáadása vonalkóddal: az ismert vonalkódok növelik a készletet, az ismeretleneket az Open Food Facts és társai adatbázisában keresi meg, és új tételként hozza létre. Ideális hardveres vonalkódolvasókhoz.",
+      "fields": {
+        "barcode": {
+          "name": "Vonalkód",
+          "description": "A termék EAN/UPC vagy más kódja."
+        },
+        "amount": {
+          "name": "Csomag",
+          "description": "A csomagok száma. kg/g/l/ml mértékegységű tételeknél átszámítja."
+        },
+        "list": {
+          "name": "Lista",
+          "description": "Lista az új tételekhez (név vagy azonosító). Alapértelmezés: az első lista."
+        },
+        "expiry_date": {
+          "name": "Lejárati dátum",
+          "description": "Nem kötelező. A készletétől eltérő dátum új tételt hoz létre."
         }
       }
     },

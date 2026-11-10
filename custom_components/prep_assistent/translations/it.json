@@ -134,6 +134,10 @@
         "notes": {
           "name": "Note",
           "description": "Testo libero."
+        },
+        "barcode": {
+          "name": "Codice a barre",
+          "description": "Codice a barre EAN/UPC facoltativo del prodotto."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Quantità",
           "description": "Quantità consumata."
+        },
+        "barcode": {
+          "name": "Codice a barre",
+          "description": "Alternativa all’ID: codice a barre dell’articolo."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Lista",
           "description": "Lista esistente (nome/ID) o nome di una nuova lista."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Aggiungi tramite codice a barre",
+      "description": "Aggiunge un prodotto tramite il codice a barre: i codici noti aumentano la scorta, quelli sconosciuti vengono cercati in Open Food Facts & co. e creati come nuovo articolo. Ideale per lettori di codici a barre hardware.",
+      "fields": {
+        "barcode": {
+          "name": "Codice a barre",
+          "description": "EAN/UPC o altro codice del prodotto."
+        },
+        "amount": {
+          "name": "Confezioni",
+          "description": "Numero di confezioni. Convertito in kg/g/l/ml per gli articoli misurati in queste unità."
+        },
+        "list": {
+          "name": "Lista",
+          "description": "Lista per i nuovi articoli (nome o ID). Predefinita: la prima lista."
+        },
+        "expiry_date": {
+          "name": "Data di scadenza",
+          "description": "Facoltativa. Una data diversa da quella della scorta crea un nuovo lotto."
         }
       }
     },

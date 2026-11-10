@@ -7,6 +7,8 @@ from typing import Any
 
 import voluptuous as vol
 
+from .products import normalize_barcode
+
 
 def iso_date(value: Any) -> str | None:
     """Akzeptiert date/ISO-String, leere Werte werden zu None."""
@@ -20,6 +22,13 @@ def iso_date(value: Any) -> str | None:
         raise vol.Invalid("invalid date, expected YYYY-MM-DD") from err
 
 
+def barcode(value: Any) -> str:
+    try:
+        return normalize_barcode(value)
+    except ValueError as err:
+        raise vol.Invalid("invalid barcode") from err
+
+
 QUANTITY = vol.All(vol.Coerce(float), vol.Range(min=0))
 OPTIONAL_QUANTITY = vol.Any(None, "", QUANTITY)
 OPTIONAL_DAYS = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=0)))
@@ -27,6 +36,8 @@ NAME = vol.All(str, vol.Strip, vol.Length(min=1, max=200))
 LOCATION = vol.All(str, vol.Strip, vol.Length(min=1, max=100))
 ICON = vol.All(str, vol.Strip, vol.Length(max=100))
 ITEM_IDS = vol.All([str], vol.Length(min=1))
+OPTIONAL_BARCODE = vol.Any(None, "", barcode)
+PACKS = vol.All(vol.Coerce(float), vol.Range(min=0.001, max=10000))
 
 # Gemeinsam änderbare Felder bei Mehrfachauswahl
 BULK_FIELDS: dict[vol.Marker, Any] = {
@@ -50,6 +61,7 @@ ITEM_FIELDS: dict[vol.Marker, Any] = {
     vol.Optional("opened_shelf_life_days"): OPTIONAL_DAYS,
     vol.Optional("kcal_per_unit"): OPTIONAL_QUANTITY,
     vol.Optional("water_per_unit"): OPTIONAL_QUANTITY,
+    vol.Optional("barcode"): OPTIONAL_BARCODE,
 }
 
 LIST_FIELDS: dict[vol.Marker, Any] = {

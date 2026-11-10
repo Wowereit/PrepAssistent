@@ -256,7 +256,52 @@
       "show_range": "Rekkevidde",
       "show_attention": "Utløp i fokus",
       "show_shopping": "Handleliste",
-      "max_items": "Maks. oppføringer per del"
+      "max_items": "Maks. oppføringer per del",
+      "show_scan": "Skanneknapp"
+    },
+    "scan": "Skann produkt"
+  },
+  "scan": {
+    "button": "Skann",
+    "title": "Skann strekkode",
+    "description": "Hold strekkoden vannrett innenfor rammen.",
+    "alternative": "Skriv inn manuelt",
+    "close": "Lukk",
+    "starting": "Starter kamera …",
+    "no_camera": "Livekameraet er ikke tilgjengelig her – nettlesere tillater det bare via HTTPS eller i Home Assistant-appen. Ta et bilde av strekkoden eller skriv inn nummeret.",
+    "camera_error": "Kamera ikke tilgjengelig: {error}",
+    "torch": "Lys",
+    "photo": "Foto",
+    "reading_photo": "Leser bilde …",
+    "photo_not_found": "Fant ingen strekkode i bildet. Prøv igjen nærmere, skarpere og med godt lys.",
+    "manual_label": "Eller skriv inn nummeret under strekkoden",
+    "manual_placeholder": "f.eks. 4006040002017",
+    "looking_up": "Slår opp {code} …",
+    "lookup_failed": "Oppslag mislyktes: {error}",
+    "result_title": "Skannet produkt",
+    "unknown": "Denne strekkoden finnes ikke i noen produktdatabase. Skriv inn opplysningene én gang – neste gang kjenner PrepAssistent den igjen.",
+    "offline": "Produktdatabasen kan ikke nås akkurat nå – fyll inn opplysningene selv.",
+    "target": "Legg til i",
+    "group_stock": "Allerede på lager",
+    "group_suggestions": "Passende varer uten strekkode",
+    "new_item": "Ny vare …",
+    "packs": "Pakker",
+    "expiry_hint": "På lager til {date} – en annen dato oppretter et nytt parti",
+    "consume": "Ta ut",
+    "save_next": "Lagre og skann neste",
+    "added": "{amount} {unit} lagt til «{name}»",
+    "new_batch": "Nytt parti av «{name}» opprettet ({amount} {unit})",
+    "consumed": "{amount} {unit} «{name}» tatt ut",
+    "barcode": "Strekkode",
+    "scan_field": "Skann strekkode",
+    "unknown_name": "Ukjent produkt {code}",
+    "source": {
+      "stock": "allerede på lageret ditt",
+      "learned": "kjent fra en tidligere registrering",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

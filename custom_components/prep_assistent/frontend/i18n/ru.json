@@ -256,7 +256,52 @@
       "show_range": "Запас дней",
       "show_attention": "Сроки годности",
       "show_shopping": "Список покупок",
-      "max_items": "Макс. записей в разделе"
+      "max_items": "Макс. записей в разделе",
+      "show_scan": "Кнопка сканирования"
+    },
+    "scan": "Сканировать товар"
+  },
+  "scan": {
+    "button": "Сканировать",
+    "title": "Сканировать штрихкод",
+    "description": "Держите штрихкод горизонтально внутри рамки.",
+    "alternative": "Ввести вручную",
+    "close": "Закрыть",
+    "starting": "Запуск камеры …",
+    "no_camera": "Камера здесь недоступна: браузеры разрешают её только через HTTPS или в приложении Home Assistant. Сфотографируйте штрихкод или введите номер.",
+    "camera_error": "Камера недоступна: {error}",
+    "torch": "Свет",
+    "photo": "Фото",
+    "reading_photo": "Чтение фото …",
+    "photo_not_found": "На фото не найден штрихкод. Попробуйте ближе, чётче и при хорошем освещении.",
+    "manual_label": "Или введите номер под штрихкодом",
+    "manual_placeholder": "напр. 4006040002017",
+    "looking_up": "Поиск {code} …",
+    "lookup_failed": "Ошибка поиска: {error}",
+    "result_title": "Отсканированный товар",
+    "unknown": "Этого штрихкода нет ни в одной базе товаров. Введите данные один раз – в следующий раз PrepAssistent его узнает.",
+    "offline": "База товаров сейчас недоступна – заполните данные самостоятельно.",
+    "target": "Добавить к",
+    "group_stock": "Уже в запасах",
+    "group_suggestions": "Подходящие позиции без штрихкода",
+    "new_item": "Новая позиция …",
+    "packs": "Упаковки",
+    "expiry_hint": "В запасе до {date} – другая дата создаст новую партию",
+    "consume": "Взять",
+    "save_next": "Сохранить и сканировать дальше",
+    "added": "{amount} {unit} добавлено к «{name}»",
+    "new_batch": "Создана новая партия «{name}» ({amount} {unit})",
+    "consumed": "Взято {amount} {unit} «{name}»",
+    "barcode": "Штрихкод",
+    "scan_field": "Сканировать штрихкод",
+    "unknown_name": "Неизвестный товар {code}",
+    "source": {
+      "stock": "уже в ваших запасах",
+      "learned": "известен по прежнему вводу",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

@@ -23,7 +23,10 @@ from .schemas import (
     LIST_FIELDS,
     LOCATION,
     NAME,
+    PACKS,
     PERSONS,
+    barcode,
+    iso_date,
 )
 
 Handler = Callable[[PrepManager, dict[str, Any]], Any]
@@ -360,6 +363,58 @@ async def ws_templates_reload(
     connection.send_result(msg["id"], manager.templates_overview(msg.get("language")))
 
 
+# ----------------------------------------------------------------- barcodes
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "prep_assistent/barcode/lookup",
+        vol.Required("barcode"): barcode,
+        vol.Optional("online", default=True): bool,
+        LANGUAGE: str,
+    }
+)
+@websocket_api.async_response
+async def ws_barcode_lookup(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    manager: PrepManager | None = hass.data.get(DOMAIN)
+    if manager is None:
+        _send_not_loaded(connection, msg["id"])
+        return
+    result = await manager.async_lookup_barcode(msg["barcode"], msg.get("language"), msg["online"])
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "prep_assistent/barcode/add",
+        vol.Required("barcode"): barcode,
+        vol.Required("item_id"): str,
+        vol.Optional("packs", default=1): PACKS,
+        vol.Optional("expiry_date"): iso_date,
+    }
+)
+@callback
+@_handler
+def ws_barcode_add(manager: PrepManager, msg: dict[str, Any]) -> Any:
+    return manager.scan_add(msg["barcode"], msg["item_id"], msg["packs"], msg.get("expiry_date"))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "prep_assistent/barcode/consume",
+        vol.Required("barcode"): barcode,
+        vol.Required("item_id"): str,
+        vol.Optional("packs", default=1): PACKS,
+    }
+)
+@callback
+@_handler
+def ws_barcode_consume(manager: PrepManager, msg: dict[str, Any]) -> Any:
+    return manager.scan_consume(msg["barcode"], msg["item_id"], msg["packs"])
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (
@@ -385,5 +440,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_template_preview,
         ws_template_apply,
         ws_templates_reload,
+        ws_barcode_lookup,
+        ws_barcode_add,
+        ws_barcode_consume,
     ):
         websocket_api.async_register_command(hass, command)

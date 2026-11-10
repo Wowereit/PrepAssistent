@@ -256,7 +256,52 @@
       "show_range": "Autonomie",
       "show_attention": "Dates de péremption",
       "show_shopping": "Liste de courses",
-      "max_items": "Nombre max. d'entrées par section"
+      "max_items": "Nombre max. d'entrées par section",
+      "show_scan": "Bouton de scan"
+    },
+    "scan": "Scanner un produit"
+  },
+  "scan": {
+    "button": "Scanner",
+    "title": "Scanner un code-barres",
+    "description": "Tenez le code-barres à l’horizontale dans le cadre.",
+    "alternative": "Saisir manuellement",
+    "close": "Fermer",
+    "starting": "Démarrage de la caméra …",
+    "no_camera": "La caméra en direct n’est pas disponible ici – les navigateurs ne l’autorisent qu’en HTTPS ou dans l’application Home Assistant. Prenez une photo du code-barres ou saisissez le numéro.",
+    "camera_error": "Caméra indisponible : {error}",
+    "torch": "Lampe",
+    "photo": "Photo",
+    "reading_photo": "Lecture de la photo …",
+    "photo_not_found": "Aucun code-barres trouvé sur la photo. Réessayez plus près, plus net et avec un bon éclairage.",
+    "manual_label": "Ou saisissez le numéro sous le code-barres",
+    "manual_placeholder": "p. ex. 4006040002017",
+    "looking_up": "Recherche de {code} …",
+    "lookup_failed": "Échec de la recherche : {error}",
+    "result_title": "Produit scanné",
+    "unknown": "Ce code-barres ne figure dans aucune base de produits. Saisissez les informations une fois – PrepAssistent le reconnaîtra la prochaine fois.",
+    "offline": "La base de produits est injoignable pour le moment – veuillez saisir les informations vous-même.",
+    "target": "Ajouter à",
+    "group_stock": "Déjà en stock",
+    "group_suggestions": "Articles correspondants sans code-barres",
+    "new_item": "Nouvel article …",
+    "packs": "Paquets",
+    "expiry_hint": "En stock jusqu’au {date} – une autre date crée un nouveau lot",
+    "consume": "Retirer",
+    "save_next": "Enregistrer et scanner le suivant",
+    "added": "{amount} {unit} ajouté(s) à « {name} »",
+    "new_batch": "Nouveau lot de « {name} » créé ({amount} {unit})",
+    "consumed": "{amount} {unit} de « {name} » retiré(s)",
+    "barcode": "Code-barres",
+    "scan_field": "Scanner le code-barres",
+    "unknown_name": "Produit inconnu {code}",
+    "source": {
+      "stock": "déjà dans votre stock",
+      "learned": "connu d’une saisie précédente",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

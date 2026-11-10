@@ -6,6 +6,7 @@ Home Assistant integration for creating and managing stockpiles: food, drinks, f
 
 - **Multiple stock lists** (e.g. "Basement", "Medicine cabinet", "Emergency supply")
 - **Items** with category, quantity, target quantity, unit, storage location, notes, **purchase date** and **expiry date**
+- **Barcode scan**: scan a product with the camera and add it directly – product data from Open Food Facts & co., see [Barcode scan](#barcode-scan)
 - **Batches**: the same item several times with different expiry dates ("Duplicate")
 - **Opened on**: mark one unit as opened – it is split off as its own batch; with "use within after opening (days)" the earlier expiry date applies
 - **Supply range**: how many days will food (kcal) and drinking water last for your household? Shown as a card in the overview, per list and as a sensor
@@ -102,8 +103,35 @@ show_stats: true         # key figures
 show_range: true         # supply range
 show_attention: true     # expiry at a glance
 show_shopping: true      # shopping list with check-off
+show_scan: true          # "Scan product" button (opens the panel with the scanner)
 max_items: 5             # entries per section
 ```
+
+## Barcode scan
+
+The barcode button in the panel header (and in the *Stock* tab and on the Lovelace card) opens the scanner. After scanning, PrepAssistent shows the product and asks where to add it:
+
+- **Already in stock** (same barcode): the stock grows by the number of packs. If you enter an expiry date that differs from the current stock, a new batch is created.
+- **Matching items without a barcode**, e.g. "Rice 0/5 kg" from a template: the barcode gets linked to the item. Pack sizes are converted to the item's unit, so scanning a 500 g pack adds 0.5 kg. Missing kcal values are filled in.
+- **New item**: the item dialog opens with name, category, unit, kcal per pack and barcode already filled in.
+
+"Save & scan next" lets you put away a whole shopping trip in one go. "Take out" reduces the stock of the scanned item.
+
+**How the camera is used**
+
+| Where | How |
+| --- | --- |
+| Home Assistant Companion app (iOS/Android) | the app's native scanner – also works without HTTPS |
+| Browser over HTTPS (or `localhost`) | live camera, detected by the browser (Chrome/Android) or by PrepAssistent's own EAN decoder (Safari, Firefox) |
+| Browser over plain HTTP | browsers block the live camera there – take a **photo** of the barcode or **type in** the number |
+
+Without the Companion app, the browser reads EAN-13, EAN-8 and UPC-A codes, which covers virtually all retail products. With the Companion app or Chrome on Android, other formats (Code 128, QR, DataMatrix …) work as well.
+
+**Product data** comes from the free databases [Open Food Facts](https://world.openfoodfacts.org), Open Beauty Facts, Open Pet Food Facts and Open Products Facts. Only the barcode is sent. Results are cached in Home Assistant (`.storage/prep_assistent.products`), so a barcode scanned before is recognised offline. Unknown barcodes are only looked up again after a week.
+
+**Products not in any database** (e.g. medicine): enter the details once. PrepAssistent remembers name, category, unit and shelf life for that barcode, even after the item has been deleted.
+
+**Hardware scanners**: USB/Bluetooth scanners that type like a keyboard can be used in the search field of the *Stock* tab (it also searches barcodes). For a fixed scanner station (e.g. ESPHome), call the service `prep_assistent.add_barcode` from an automation.
 
 ## Templates
 
@@ -199,7 +227,8 @@ Expiry dates in sensors and events are the effective dates – for opened items 
 | Service | Purpose |
 | --- | --- |
 | `prep_assistent.add_item` | Create an item (list by name or ID) |
-| `prep_assistent.consume_item` | Reduce stock – by name, the batch expiring first is used |
+| `prep_assistent.consume_item` | Reduce stock – by name or barcode, the batch expiring first is used |
+| `prep_assistent.add_barcode` | Add by barcode without asking: known barcodes increase the stock (pack sizes converted), unknown ones are looked up online and created |
 | `prep_assistent.apply_template` | Calculate and apply a template |
 | `prep_assistent.check_expiry` | Run the expiry check immediately |
 | `prep_assistent.reload_templates` | Reload template files |

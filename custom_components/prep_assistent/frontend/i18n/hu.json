@@ -256,7 +256,52 @@
       "show_range": "Kitartás",
       "show_attention": "Lejáratok egy pillantásra",
       "show_shopping": "Bevásárlólista",
-      "max_items": "Max. bejegyzés szakaszonként"
+      "max_items": "Max. bejegyzés szakaszonként",
+      "show_scan": "Beolvasás gomb"
+    },
+    "scan": "Termék beolvasása"
+  },
+  "scan": {
+    "button": "Beolvasás",
+    "title": "Vonalkód beolvasása",
+    "description": "Tartsa a vonalkódot vízszintesen a kereten belül.",
+    "alternative": "Kézi bevitel",
+    "close": "Bezárás",
+    "starting": "Kamera indítása …",
+    "no_camera": "Az élő kamera itt nem érhető el – a böngészők csak HTTPS-en vagy a Home Assistant alkalmazásban engedélyezik. Fényképezze le a vonalkódot, vagy írja be a számot.",
+    "camera_error": "A kamera nem érhető el: {error}",
+    "torch": "Lámpa",
+    "photo": "Fénykép",
+    "reading_photo": "Fénykép beolvasása …",
+    "photo_not_found": "Nem található vonalkód a fényképen. Próbálja újra közelebbről, élesebben és jó fényben.",
+    "manual_label": "Vagy írja be a vonalkód alatti számot",
+    "manual_placeholder": "pl. 4006040002017",
+    "looking_up": "{code} keresése …",
+    "lookup_failed": "A keresés nem sikerült: {error}",
+    "result_title": "Beolvasott termék",
+    "unknown": "Ez a vonalkód egyik termékadatbázisban sem szerepel. Adja meg egyszer az adatokat – a PrepAssistent legközelebb felismeri.",
+    "offline": "A termékadatbázis jelenleg nem érhető el – kérjük, töltse ki az adatokat saját maga.",
+    "target": "Hozzáadás ehhez",
+    "group_stock": "Már készleten",
+    "group_suggestions": "Illő tételek vonalkód nélkül",
+    "new_item": "Új tétel …",
+    "packs": "Csomag",
+    "expiry_hint": "Készleten {date}-ig – más dátum új tételt hoz létre",
+    "consume": "Kivétel",
+    "save_next": "Mentés és következő beolvasása",
+    "added": "{amount} {unit} hozzáadva: „{name}”",
+    "new_batch": "Új tétel létrehozva: „{name}” ({amount} {unit})",
+    "consumed": "{amount} {unit} kivéve: „{name}”",
+    "barcode": "Vonalkód",
+    "scan_field": "Vonalkód beolvasása",
+    "unknown_name": "Ismeretlen termék {code}",
+    "source": {
+      "stock": "már a készletében",
+      "learned": "egy korábbi bevitelből ismert",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

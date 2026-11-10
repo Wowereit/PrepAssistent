@@ -134,6 +134,10 @@
         "notes": {
           "name": "Notizen",
           "description": "Freitext."
+        },
+        "barcode": {
+          "name": "Barcode",
+          "description": "Optionaler EAN/UPC-Barcode des Produkts."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Menge",
           "description": "Verbrauchte Menge."
+        },
+        "barcode": {
+          "name": "Barcode",
+          "description": "Alternative zur ID: Barcode des Artikels."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Liste",
           "description": "Bestehende Liste (Name/ID) oder Name einer neuen Liste."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Per Barcode hinzufügen",
+      "description": "Fügt ein Produkt per Barcode hinzu: Bekannte Barcodes erhöhen den Bestand, unbekannte werden in Open Food Facts & Co. nachgeschlagen und als neuer Artikel angelegt. Ideal für Hardware-Barcodescanner.",
+      "fields": {
+        "barcode": {
+          "name": "Barcode",
+          "description": "EAN/UPC oder ein anderer Code des Produkts."
+        },
+        "amount": {
+          "name": "Packungen",
+          "description": "Anzahl der Packungen. Bei Artikeln in kg/g/l/ml wird umgerechnet."
+        },
+        "list": {
+          "name": "Liste",
+          "description": "Liste für neue Artikel (Name oder ID). Standard: die erste Liste."
+        },
+        "expiry_date": {
+          "name": "Ablaufdatum",
+          "description": "Optional. Ein anderes Datum als beim Bestand legt eine neue Charge an."
         }
       }
     },

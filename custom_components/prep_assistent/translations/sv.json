@@ -134,6 +134,10 @@
         "notes": {
           "name": "Anteckningar",
           "description": "Fritext."
+        },
+        "barcode": {
+          "name": "Streckkod",
+          "description": "Valfri EAN/UPC-streckkod för produkten."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Mängd",
           "description": "Förbrukad mängd."
+        },
+        "barcode": {
+          "name": "Streckkod",
+          "description": "Alternativ till ID: artikelns streckkod."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Lista",
           "description": "Befintlig lista (namn/ID) eller namn på en ny lista."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Lägg till via streckkod",
+      "description": "Lägger till en produkt via streckkoden: kända streckkoder ökar lagret, okända slås upp i Open Food Facts m.fl. och skapas som ny artikel. Perfekt för fysiska streckkodsläsare.",
+      "fields": {
+        "barcode": {
+          "name": "Streckkod",
+          "description": "EAN/UPC eller en annan kod för produkten."
+        },
+        "amount": {
+          "name": "Förpackningar",
+          "description": "Antal förpackningar. Räknas om till kg/g/l/ml för artiklar i de enheterna."
+        },
+        "list": {
+          "name": "Lista",
+          "description": "Lista för nya artiklar (namn eller ID). Standard: den första listan."
+        },
+        "expiry_date": {
+          "name": "Bäst före-datum",
+          "description": "Valfritt. Ett annat datum än lagrets skapar en ny batch."
         }
       }
     },

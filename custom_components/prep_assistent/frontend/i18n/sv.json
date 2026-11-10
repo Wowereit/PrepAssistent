@@ -256,7 +256,52 @@
       "show_range": "Räckvidd",
       "show_attention": "Utgångsdatum i fokus",
       "show_shopping": "Inköpslista",
-      "max_items": "Max. poster per avsnitt"
+      "max_items": "Max. poster per avsnitt",
+      "show_scan": "Skanningsknapp"
+    },
+    "scan": "Skanna produkt"
+  },
+  "scan": {
+    "button": "Skanna",
+    "title": "Skanna streckkod",
+    "description": "Håll streckkoden vågrätt inom ramen.",
+    "alternative": "Ange manuellt",
+    "close": "Stäng",
+    "starting": "Startar kameran …",
+    "no_camera": "Livekameran är inte tillgänglig här – webbläsare tillåter den bara via HTTPS eller i Home Assistant-appen. Ta ett foto av streckkoden eller skriv in numret.",
+    "camera_error": "Kameran är inte tillgänglig: {error}",
+    "torch": "Lampa",
+    "photo": "Foto",
+    "reading_photo": "Läser foto …",
+    "photo_not_found": "Ingen streckkod hittades i fotot. Försök igen närmare, skarpare och med bra ljus.",
+    "manual_label": "Eller ange numret under streckkoden",
+    "manual_placeholder": "t.ex. 4006040002017",
+    "looking_up": "Söker {code} …",
+    "lookup_failed": "Sökningen misslyckades: {error}",
+    "result_title": "Skannad produkt",
+    "unknown": "Den här streckkoden finns inte i någon produktdatabas. Fyll i uppgifterna en gång – nästa gång känner PrepAssistent igen den.",
+    "offline": "Produktdatabasen går inte att nå just nu – fyll i uppgifterna själv.",
+    "target": "Lägg till i",
+    "group_stock": "Redan i lager",
+    "group_suggestions": "Matchande artiklar utan streckkod",
+    "new_item": "Ny artikel …",
+    "packs": "Förpackningar",
+    "expiry_hint": "I lager till {date} – ett annat datum skapar en ny batch",
+    "consume": "Ta ut",
+    "save_next": "Spara och skanna nästa",
+    "added": "{amount} {unit} tillagt i ”{name}”",
+    "new_batch": "Ny batch av ”{name}” skapad ({amount} {unit})",
+    "consumed": "{amount} {unit} ”{name}” uttaget",
+    "barcode": "Streckkod",
+    "scan_field": "Skanna streckkod",
+    "unknown_name": "Okänd produkt {code}",
+    "source": {
+      "stock": "redan i ditt lager",
+      "learned": "känd från en tidigare registrering",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

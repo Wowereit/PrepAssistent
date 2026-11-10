@@ -256,7 +256,52 @@
       "show_range": "Supply range",
       "show_attention": "Expiry at a glance",
       "show_shopping": "Shopping list",
-      "max_items": "Max. entries per section"
+      "max_items": "Max. entries per section",
+      "show_scan": "Scan button"
+    },
+    "scan": "Scan product"
+  },
+  "scan": {
+    "button": "Scan",
+    "title": "Scan barcode",
+    "description": "Hold the barcode horizontally inside the frame.",
+    "alternative": "Enter manually",
+    "close": "Close",
+    "starting": "Starting camera …",
+    "no_camera": "The live camera is not available here – browsers only allow it over HTTPS or in the Home Assistant app. Take a photo of the barcode or type in the number.",
+    "camera_error": "Camera not available: {error}",
+    "torch": "Light",
+    "photo": "Photo",
+    "reading_photo": "Reading photo …",
+    "photo_not_found": "No barcode found in the photo. Try again closer, sharper and with good light.",
+    "manual_label": "Or enter the number below the barcode",
+    "manual_placeholder": "e.g. 4006040002017",
+    "looking_up": "Looking up {code} …",
+    "lookup_failed": "Lookup failed: {error}",
+    "result_title": "Scanned product",
+    "unknown": "This barcode is not in any product database. Enter the details once – PrepAssistent will recognise it next time.",
+    "offline": "The product database cannot be reached right now – please fill in the details yourself.",
+    "target": "Add to",
+    "group_stock": "Already in stock",
+    "group_suggestions": "Matching items without barcode",
+    "new_item": "New item …",
+    "packs": "Packs",
+    "expiry_hint": "In stock until {date} – a different date creates a new batch",
+    "consume": "Take out",
+    "save_next": "Save & scan next",
+    "added": "{amount} {unit} added to “{name}”",
+    "new_batch": "New batch of “{name}” created ({amount} {unit})",
+    "consumed": "{amount} {unit} of “{name}” taken out",
+    "barcode": "Barcode",
+    "scan_field": "Scan barcode",
+    "unknown_name": "Unknown product {code}",
+    "source": {
+      "stock": "already in your stock",
+      "learned": "known from an earlier entry",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

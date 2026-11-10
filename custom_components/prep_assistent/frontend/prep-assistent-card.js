@@ -9,6 +9,7 @@
  * show_range: true         # Reichweite
  * show_attention: true     # Ablauf im Blick
  * show_shopping: true      # Einkaufsliste mit Abhaken
+ * show_scan: true          # Knopf „Produkt scannen“ (öffnet das Panel mit Scanner)
  * max_items: 5             # Einträge je Liste
  */
 
@@ -22,6 +23,7 @@ const DEFAULTS = {
   show_range: true,
   show_attention: true,
   show_shopping: true,
+  show_scan: true,
   max_items: 5,
 };
 
@@ -40,7 +42,7 @@ class PrepAssistentCard extends HTMLElement {
   }
 
   static getConfigForm() {
-    const toggles = ["show_stats", "show_range", "show_attention", "show_shopping"];
+    const toggles = ["show_stats", "show_range", "show_attention", "show_shopping", "show_scan"];
     return {
       schema: [
         { name: "title", selector: { text: {} } },
@@ -160,6 +162,7 @@ class PrepAssistentCard extends HTMLElement {
         <div class="header">
           <ha-icon icon="mdi:warehouse"></ha-icon>
           <span class="grow">${esc(title || "PrepAssistent")}</span>
+          ${c.show_scan ? `<button class="icon-btn" data-action="scan" title="${t("card.scan")}"><ha-icon icon="mdi:barcode-scan"></ha-icon></button>` : ""}
           <button class="icon-btn" data-action="open" title="${t("card.open_panel")}"><ha-icon icon="mdi:open-in-new"></ha-icon></button>
         </div>
         <div class="content">${body}</div>
@@ -239,8 +242,9 @@ class PrepAssistentCard extends HTMLElement {
   async _onClick(ev) {
     const el = ev.target.closest?.("[data-action]");
     if (!el) return;
-    if (el.dataset.action === "open") {
-      history.pushState(null, "", PANEL_PATH);
+    if (el.dataset.action === "open" || el.dataset.action === "scan") {
+      // Das Panel startet bei ?scan=1 direkt den Scanner
+      history.pushState(null, "", el.dataset.action === "scan" ? `${PANEL_PATH}?scan=1` : PANEL_PATH);
       window.dispatchEvent(new CustomEvent("location-changed"));
     } else if (el.dataset.action === "buy") {
       el.disabled = true;

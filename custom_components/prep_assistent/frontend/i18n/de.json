@@ -256,7 +256,52 @@
       "show_range": "Reichweite",
       "show_attention": "Ablauf im Blick",
       "show_shopping": "Einkaufsliste",
-      "max_items": "Max. Einträge je Bereich"
+      "max_items": "Max. Einträge je Bereich",
+      "show_scan": "Scan-Knopf"
+    },
+    "scan": "Produkt scannen"
+  },
+  "scan": {
+    "button": "Scannen",
+    "title": "Barcode scannen",
+    "description": "Barcode waagerecht in den Rahmen halten.",
+    "alternative": "Manuell eingeben",
+    "close": "Schließen",
+    "starting": "Kamera wird gestartet …",
+    "no_camera": "Die Live-Kamera ist hier nicht verfügbar – Browser erlauben sie nur über HTTPS oder in der Home-Assistant-App. Mach ein Foto vom Barcode oder tippe die Nummer ein.",
+    "camera_error": "Kamera nicht verfügbar: {error}",
+    "torch": "Licht",
+    "photo": "Foto",
+    "reading_photo": "Foto wird gelesen …",
+    "photo_not_found": "Kein Barcode im Foto gefunden. Versuch es näher, schärfer und mit gutem Licht.",
+    "manual_label": "Oder die Nummer unter dem Barcode eingeben",
+    "manual_placeholder": "z. B. 4006040002017",
+    "looking_up": "{code} wird gesucht …",
+    "lookup_failed": "Suche fehlgeschlagen: {error}",
+    "result_title": "Gescanntes Produkt",
+    "unknown": "Dieser Barcode steht in keiner Produktdatenbank. Trag die Angaben einmal ein – beim nächsten Scan erkennt PrepAssistent ihn wieder.",
+    "offline": "Die Produktdatenbank ist gerade nicht erreichbar – bitte die Angaben selbst ausfüllen.",
+    "target": "Hinzufügen zu",
+    "group_stock": "Schon im Bestand",
+    "group_suggestions": "Passende Artikel ohne Barcode",
+    "new_item": "Neuer Artikel …",
+    "packs": "Packungen",
+    "expiry_hint": "Bestand haltbar bis {date} – ein anderes Datum legt eine neue Charge an",
+    "consume": "Entnehmen",
+    "save_next": "Speichern & weiter scannen",
+    "added": "{amount} {unit} zu „{name}“ hinzugefügt",
+    "new_batch": "Neue Charge von „{name}“ angelegt ({amount} {unit})",
+    "consumed": "{amount} {unit} „{name}“ entnommen",
+    "barcode": "Barcode",
+    "scan_field": "Barcode scannen",
+    "unknown_name": "Unbekanntes Produkt {code}",
+    "source": {
+      "stock": "schon in deinem Bestand",
+      "learned": "von einer früheren Eingabe bekannt",
+      "openfoodfacts": "Open Food Facts",
+      "openbeautyfacts": "Open Beauty Facts",
+      "openpetfoodfacts": "Open Pet Food Facts",
+      "openproductsfacts": "Open Products Facts"
     }
   }
 }

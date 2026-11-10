@@ -44,6 +44,7 @@ from .const import (
     DEFAULT_WATER_PER_DAY,
     EVENT_EXPIRY,
     NOTIFICATION_ID,
+    PRODUCTS_STORAGE_KEY,
     SAVE_DELAY,
     SIGNAL_UPDATED,
     STATUS_EXPIRED,
@@ -52,9 +53,18 @@ from .const import (
     STATUS_OK,
     STORAGE_KEY,
     STORAGE_VERSION,
+    USER_AGENT,
     USER_TEMPLATE_DIR,
 )
 from .i18n import Translator, localize, variants
+from .products import (
+    ProductCatalog,
+    display_name,
+    kcal_for_unit,
+    matches,
+    pack_amount,
+    water_for_unit,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +82,11 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "opened_shelf_life_days": None,
     "kcal_per_unit": None,
     "water_per_unit": None,
+    "barcode": None,
 }
+# Einheiten, in die Packungsgrößen umgerechnet werden (sonst zählt eine Packung als 1)
+SIZE_UNITS = ("kg", "g", "l", "ml")
+MAX_SUGGESTIONS = 5
 # Felder, die beim Öffnen auf die abgetrennte Charge übergehen
 SPLIT_SKIP = ("id", "quantity", "target_quantity", "created_at", "updated_at")
 
@@ -111,6 +125,9 @@ class PrepManager:
         self.templates: dict[str, dict[str, Any]] = {}
         self.template_errors: list[str] = []
         self.translator = Translator()
+        self.products = ProductCatalog(
+            hass, Store(hass, STORAGE_VERSION, PRODUCTS_STORAGE_KEY), USER_AGENT
+        )
         self._unsubs: list[CALLBACK_TYPE] = []
 
     # ------------------------------------------------------------------ setup
@@ -156,6 +173,7 @@ class PrepManager:
             self._add_list(self.tr("default_list"), "")
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
+        await self.products.async_load()
         await self.async_reload_templates()
 
         notify_time = time.fromisoformat(
@@ -180,6 +198,7 @@ class PrepManager:
             unsub()
         self._unsubs.clear()
         await self._store.async_save(self._data_to_save())
+        await self.products.async_save()
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
@@ -379,6 +398,7 @@ class PrepManager:
         fields = self._validate_item_fields({**fields, "list_id": list_id})
         self._check_dates(fields)
         item = self._add_item(fields.pop("list_id"), fields)
+        self._learn(item)
         self._changed()
         return item
 
@@ -389,6 +409,7 @@ class PrepManager:
         self._check_dates({**item, **changes})
         item.update(changes)
         item["updated_at"] = _now_iso()
+        self._learn(item)
         self._changed()
         return item
 
@@ -516,6 +537,210 @@ class PrepManager:
             self.items.pop(item_id, None)
         self._changed()
         return len(item_ids)
+
+    # --------------------------------------------------------------- barcodes
+
+    def _learn(self, item: dict[str, Any]) -> None:
+        if item.get("barcode"):
+            self.products.learn(item["barcode"], item)
+
+    def unit_kind(self, unit: str | None) -> str | None:
+        """Erkennt kg, g, l und ml in allen Sprachvarianten (z. B. „л“)."""
+        lower = (unit or "").strip().lower()
+        return next((code for code in SIZE_UNITS if lower in self.translator.unit_variants(code)), None)
+
+    def items_with_barcode(self, barcode: str) -> list[dict[str, Any]]:
+        return sorted(
+            (i for i in self.items.values() if i.get("barcode") == barcode),
+            key=lambda i: i["created_at"],
+        )
+
+    def new_item_defaults(
+        self, barcode: str, product: dict[str, Any] | None, language: str | None = None
+    ) -> dict[str, Any]:
+        """Vorbelegung für einen neuen Artikel aus Produktdaten bzw. gelernten Angaben."""
+        lang = language or self.hass.config.language
+        known = {c["id"] for c in self.categories}
+        defaults: dict[str, Any] = {"barcode": barcode, "unit": self.tr("unit.pcs", lang)}
+        if product and product.get("name"):
+            # Eine Packung als Einheit; Nährwerte und Wasser gelten je Packung
+            defaults.update(
+                name=display_name(product),
+                category=product.get("category"),
+                unit=self.tr("unit.pack", lang),
+                kcal_per_unit=kcal_for_unit(product, None),
+                water_per_unit=water_for_unit(product, None),
+                notes=product.get("quantity_text") or "",
+            )
+        learned = (product or {}).get("learned") or {}
+        defaults.update(learned)
+        if defaults.get("category") not in known:
+            defaults["category"] = DEFAULT_CATEGORY
+        return {k: v for k, v in defaults.items() if v is not None}
+
+    def _suggestions(self, product: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """Artikel ohne Barcode, die zum Produkt passen – Einkaufsliste zuerst."""
+        if not product or not product.get("keywords"):
+            return []
+        today = self.today()
+        found = [
+            self.decorate_item(item, today)
+            for item in self.items.values()
+            if not item.get("barcode") and matches(item["name"], product["keywords"])
+        ]
+        found.sort(key=lambda i: (not i["missing"] > 0, i["name"].lower()))
+        return found[:MAX_SUGGESTIONS]
+
+    async def async_lookup_barcode(
+        self, barcode: str, language: str | None = None, online: bool = True
+    ) -> dict[str, Any]:
+        """Alles, was das Panel nach einem Scan braucht.
+
+        Online gesucht wird nur, wenn der Cache keinen aktuellen Eintrag hat –
+        auch für bekannte Artikel, damit die Packungsgröße zum Umrechnen bekannt ist.
+        """
+        lang = language or self.hass.config.language
+        today = self.today()
+        items = [self.decorate_item(i, today) for i in self.items_with_barcode(barcode)]
+        lookup = await self.products.async_lookup(barcode, lang, dt_util.utcnow(), online)
+        product = lookup["product"]
+        if product and product.get("learned"):
+            source = "learned"
+        else:
+            source = product.get("source") if product else None
+        return {
+            "barcode": barcode,
+            "found": bool(items or (product and (product.get("name") or product.get("learned")))),
+            "source": "stock" if items else source,
+            "offline": lookup["offline"],
+            "product": {k: v for k, v in product.items() if k != "keywords"} if product else None,
+            "items": items,
+            "suggestions": [] if items else self._suggestions(product),
+            "defaults": self.new_item_defaults(barcode, product, lang),
+        }
+
+    @callback
+    def scan_add(
+        self,
+        barcode: str,
+        item_id: str,
+        packs: float = 1,
+        expiry_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Bucht gescannte Packungen auf einen Artikel und verknüpft den Barcode.
+
+        Packungsgrößen werden in kg/g/l/ml des Artikels umgerechnet. Hat der
+        Bestand ein anderes Ablaufdatum, entsteht eine neue Charge, damit beide
+        Daten erhalten bleiben. Fehlende Nährwerte werden aus den Produktdaten ergänzt.
+        """
+        item = self._get_item(item_id)
+        product = self.products.product(barcode)
+        kind = self.unit_kind(item.get("unit"))
+        amount = pack_amount(product, kind, packs)
+        today = self.today()
+        now = _now_iso()
+
+        if product:
+            for key, value in (
+                ("kcal_per_unit", kcal_for_unit(product, kind)),
+                ("water_per_unit", water_for_unit(product, kind)),
+            ):
+                if item.get(key) is None and value is not None:
+                    item[key] = value
+        item["barcode"] = barcode
+
+        if not expiry_date and item.get("shelf_life_days"):
+            expiry_date = (today + timedelta(days=item["shelf_life_days"])).isoformat()
+        # Gekauft wird heute, ein früheres Ablaufdatum wäre ein Tippfehler
+        if expiry_date and expiry_date < today.isoformat():
+            raise PrepError("expiry_before_purchase")
+
+        in_stock = item["quantity"] > 0
+        if in_stock and expiry_date and item.get("expiry_date") and item["expiry_date"] != expiry_date:
+            fields = {k: v for k, v in item.items() if k not in SPLIT_SKIP and k != "list_id"}
+            target = self._add_item(
+                item["list_id"],
+                {
+                    **fields,
+                    "quantity": amount,
+                    "purchase_date": today.isoformat(),
+                    "expiry_date": expiry_date,
+                    "opened_date": None,
+                },
+            )
+            item["updated_at"] = now
+            new_batch = True
+        else:
+            target = item
+            if not in_stock:
+                # Neuer Bestand: altes Öffnungs- und Ablaufdatum gehören nicht mehr dazu
+                item["opened_date"] = None
+                item["expiry_date"] = expiry_date
+            elif expiry_date:
+                item["expiry_date"] = expiry_date
+            item["quantity"] = round(item["quantity"] + amount, 3)
+            item["purchase_date"] = today.isoformat()
+            item["updated_at"] = now
+            new_batch = False
+        self._learn(target)
+        self._changed()
+        return {"item": target, "amount": amount, "unit": target["unit"], "new_batch": new_batch}
+
+    @callback
+    def scan_consume(self, barcode: str, item_id: str, packs: float = 1) -> dict[str, Any]:
+        """Entnimmt gescannte Packungen – umgerechnet in die Einheit des Artikels."""
+        item = self._get_item(item_id)
+        amount = pack_amount(self.products.product(barcode), self.unit_kind(item.get("unit")), packs)
+        if item["quantity"] <= 0:
+            raise PrepError("not_in_stock")
+        item = self.adjust_item(item_id, -amount)
+        return {"item": item, "amount": amount, "unit": item["unit"], "new_batch": False}
+
+    async def async_add_barcode(
+        self,
+        barcode: str,
+        packs: float = 1,
+        list_id: str | None = None,
+        expiry_date: str | None = None,
+        language: str | None = None,
+    ) -> dict[str, Any]:
+        """Scan ohne Rückfrage (Service, Hardware-Scanner).
+
+        Bekannte Barcodes landen beim ältesten Artikel (in der Liste), sonst wird
+        ein neuer Artikel aus den Produktdaten angelegt – notfalls mit Platzhalternamen.
+        """
+        existing = [
+            i for i in self.items_with_barcode(barcode) if list_id is None or i["list_id"] == list_id
+        ]
+        if existing:
+            result = self.scan_add(barcode, existing[0]["id"], packs, expiry_date)
+            return {**result, "created": False, "known": True}
+        lookup = await self.async_lookup_barcode(barcode, language)
+        if list_id is None:
+            if (lst := self.default_list()) is None:
+                raise PrepError("no_list")
+            list_id = lst["id"]
+        fields = dict(lookup["defaults"])
+        fields.setdefault("name", self.tr("scan.unknown_name", language, code=barcode))
+        if expiry_date is None and fields.get("shelf_life_days"):
+            expiry_date = (self.today() + timedelta(days=fields["shelf_life_days"])).isoformat()
+        item = self.create_item(
+            list_id,
+            {
+                **fields,
+                "quantity": float(packs),
+                "purchase_date": self.today().isoformat(),
+                "expiry_date": expiry_date,
+            },
+        )
+        return {
+            "item": item,
+            "amount": float(packs),
+            "unit": item["unit"],
+            "new_batch": False,
+            "created": True,
+            "known": lookup["found"],
+        }
 
     # ------------------------------------------------------------ kategorien
 

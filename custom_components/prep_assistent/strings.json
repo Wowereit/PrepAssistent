@@ -134,6 +134,10 @@
         "notes": {
           "name": "Notes",
           "description": "Free text."
+        },
+        "barcode": {
+          "name": "Barcode",
+          "description": "Optional EAN/UPC barcode of the product."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Amount",
           "description": "Amount consumed."
+        },
+        "barcode": {
+          "name": "Barcode",
+          "description": "Alternative to the ID: barcode of the item."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "List",
           "description": "Existing list (name/ID) or name of a new list."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Add by barcode",
+      "description": "Adds a product by its barcode: known barcodes increase the stock, unknown ones are looked up in Open Food Facts & co. and created as a new item. Ideal for hardware barcode scanners.",
+      "fields": {
+        "barcode": {
+          "name": "Barcode",
+          "description": "EAN/UPC or another code of the product."
+        },
+        "amount": {
+          "name": "Packs",
+          "description": "Number of packs. Converted to kg/g/l/ml for items measured in those units."
+        },
+        "list": {
+          "name": "List",
+          "description": "List for new items (name or ID). Default: the first list."
+        },
+        "expiry_date": {
+          "name": "Expiry date",
+          "description": "Optional. A date different from the current stock creates a new batch."
         }
       }
     },

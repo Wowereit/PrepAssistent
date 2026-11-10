@@ -134,6 +134,10 @@
         "notes": {
           "name": "Notas",
           "description": "Texto libre."
+        },
+        "barcode": {
+          "name": "Código de barras",
+          "description": "Código de barras EAN/UPC opcional del producto."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Cantidad",
           "description": "Cantidad consumida."
+        },
+        "barcode": {
+          "name": "Código de barras",
+          "description": "Alternativa al ID: código de barras del artículo."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Lista",
           "description": "Lista existente (nombre/ID) o nombre de una lista nueva."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Añadir por código de barras",
+      "description": "Añade un producto por su código de barras: los códigos conocidos aumentan las existencias, los desconocidos se buscan en Open Food Facts y similares y se crean como artículo nuevo. Ideal para lectores de códigos de barras físicos.",
+      "fields": {
+        "barcode": {
+          "name": "Código de barras",
+          "description": "EAN/UPC u otro código del producto."
+        },
+        "amount": {
+          "name": "Paquetes",
+          "description": "Número de paquetes. Se convierte a kg/g/l/ml en artículos medidos en esas unidades."
+        },
+        "list": {
+          "name": "Lista",
+          "description": "Lista para artículos nuevos (nombre o ID). Por defecto: la primera lista."
+        },
+        "expiry_date": {
+          "name": "Fecha de caducidad",
+          "description": "Opcional. Una fecha distinta a la de las existencias crea un lote nuevo."
         }
       }
     },

@@ -134,6 +134,10 @@
         "notes": {
           "name": "Notater",
           "description": "Fritekst."
+        },
+        "barcode": {
+          "name": "Strekkode",
+          "description": "Valgfri EAN/UPC-strekkode for produktet."
         }
       }
     },
@@ -156,6 +160,10 @@
         "amount": {
           "name": "Mengde",
           "description": "Forbrukt mengde."
+        },
+        "barcode": {
+          "name": "Strekkode",
+          "description": "Alternativ til ID: varens strekkode."
         }
       }
     },
@@ -178,6 +186,28 @@
         "list": {
           "name": "Liste",
           "description": "Eksisterende liste (navn/ID) eller navn på en ny liste."
+        }
+      }
+    },
+    "add_barcode": {
+      "name": "Legg til via strekkode",
+      "description": "Legger til et produkt via strekkoden: kjente strekkoder øker lageret, ukjente slås opp i Open Food Facts m.fl. og opprettes som ny vare. Ideelt for maskinvare-strekkodeskannere.",
+      "fields": {
+        "barcode": {
+          "name": "Strekkode",
+          "description": "EAN/UPC eller en annen kode for produktet."
+        },
+        "amount": {
+          "name": "Pakker",
+          "description": "Antall pakker. Regnes om til kg/g/l/ml for varer i disse enhetene."
+        },
+        "list": {
+          "name": "Liste",
+          "description": "Liste for nye varer (navn eller ID). Standard: den første listen."
+        },
+        "expiry_date": {
+          "name": "Utløpsdato",
+          "description": "Valgfri. En annen dato enn lagerets oppretter et nytt parti."
         }
       }
     },
