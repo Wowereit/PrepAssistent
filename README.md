@@ -89,6 +89,16 @@ The entity `todo.prepassistent_shopping_list` (name depends on the system langua
 | Add (also via Assist: "Add coffee to the PrepAssistent shopping list") | Known item: target quantity +1 (starting from the higher of target and stock). New item: created in the first list with quantity 0 and target 1 |
 | Remove | Only the need is removed (target = stock), the item itself is kept |
 
+### External Shopping List Sync
+
+- **Setup:** Go to **Settings → Devices & services → PrepAssistent → Configure** and pick any external `todo.*` list (e.g. Listonic, Local To-do, Google Tasks; PrepAssistent's own list is excluded). Leave **Auto-sync to external shopping list** off by default unless you want background pushes on every stock change.
+- **How to sync:**
+  - **Manual:** In the **Stock** tab, turn on the **Shopping list** filter (or **Still missing**) and click **Sync to external list**.
+  - **Automation / Service:** Call `prep_assistent.sync_shopping_list` (optional `entity_id` override).
+- **How it behaves:**
+  - **Aggregated & deduplicated:** Pushes combined missing stock across batches (excluding expired items) as `Name (missing unit)`. Skips duplicates case-insensitively on both full text and base name (e.g. `rice`, `Rice (1 kg)`, and `Rice (2 kg)` won't duplicate). Only sends `description` (`List · Location`) if the target list supports descriptions.
+  - **One-way push only:** Checking off items in Listonic or other external apps does not update stock in PrepAssistent, and restocking in PrepAssistent does not remove items from the external list.
+
 ## Supply range
 
 For each item you can enter **kcal per unit** and **litres of drinking water per unit** under *More details* (example: rice in kg → 3500 kcal, mineral water in l → 1). The emergency supply templates include these values.
