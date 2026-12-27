@@ -2,6 +2,14 @@
 
 Home Assistant integration for creating and managing stockpiles: food, drinks, first aid supplies, toiletries and more – with expiry warnings, a dashboard, and templates that automatically calculate shopping lists for any number of people and days.
 
+## Fork Enhancements
+
+This fork builds on PrepAssistent with three core additions (while staying backwards-compatible with existing `.storage/prep_assistent*` data, services, sensors, `todo.prepassistent_shopping_list`, and the WebSocket API):
+
+1. **Multiple barcodes per item**: Items now store a deduplicated `barcodes` list with automatic lossless migration from legacy single `barcode` strings on load. Any barcode resolves the item across the scanner, services (`add_barcode`, `consume_item`), and search, and the item edit dialog supports viewing, adding (manually or via camera scan), and removing multiple barcodes.
+2. **Cross-batch target & shopping list aggregation**: Batches of the same logical item (same list, normalized name, and unit) aggregate stock across all non-expired batches to compute shortfalls and shopping list entries without double-counting, while preserving individual batch expiry dates and FEFO (earliest expiry first) consumption.
+3. **External `todo.*` shopping list sync**: Configure an optional external `todo.*` entity (e.g. Listonic, excluding `todo.prepassistent_shopping_list`) and optional auto-sync toggle in the integration options. Use the `prep_assistent.sync_shopping_list` service or the **Sync to external list** button in the panel's shopping list view to push missing items with case-insensitive duplicate prevention.
+
 ## Features
 
 - **Multiple stock lists** (e.g. "Basement", "Medicine cabinet", "Emergency supply")

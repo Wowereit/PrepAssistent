@@ -1,6 +1,6 @@
 [project]
 name = "prep-assistent"
-version = "0.4.0"
+version = "0.4.1"
 description = "PrepAssistent – Vorratskammern in Home Assistant verwalten"
 requires-python = ">=3.13"
 
