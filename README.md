@@ -1,5 +1,7 @@
 # PrepAssistent
 
+> **Notice:** This is a personal fork of [`anderlin/PrepAssistent`](https://github.com/anderlin/PrepAssistent). Full credit for the original integration and idea belongs to [`anderlin`](https://github.com/anderlin).
+
 Home Assistant integration for creating and managing stockpiles: food, drinks, first aid supplies, toiletries and more – with expiry warnings, a dashboard, and templates that automatically calculate shopping lists for any number of people and days.
 
 ## Fork Enhancements
