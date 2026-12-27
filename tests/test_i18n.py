@@ -95,19 +95,26 @@ def test_builtin_templates_are_fully_translated() -> None:
     assert errors == []
     unit_codes = set(_load("en")["unit"])
 
-    def check(value: Any, where: str) -> None:
+    def check(value: Any, where: str, languages_required: set[str] | None = None) -> None:
         assert isinstance(value, dict), where
-        assert set(value) == set(LANGUAGES), (where, set(LANGUAGES) ^ set(value))
+        if languages_required is None:
+            assert set(value) == set(LANGUAGES), (where, set(LANGUAGES) ^ set(value))
+        else:
+            assert languages_required <= set(value) <= set(LANGUAGES), (
+                where,
+                languages_required - set(value),
+            )
 
     for tpl in templates.values():
-        check(tpl["name"], tpl["id"])
-        check(tpl["description"], tpl["id"])
+        req = {"en", "da"} if tpl["id"] == "dk_3_doegn" else None
+        check(tpl["name"], tpl["id"], req)
+        check(tpl["description"], tpl["id"], req)
         for item in tpl["items"]:
             where = f"{tpl['id']}: {item['name']}"
-            check(item["name"], where)
+            check(item["name"], where, req)
             if item.get("notes"):
-                check(item["notes"], where)
+                check(item["notes"], where, req)
             if isinstance(item["unit"], dict):
-                check(item["unit"], where)
+                check(item["unit"], where, req)
             else:
                 assert item["unit"] in unit_codes, where

@@ -78,11 +78,20 @@ def test_builtin_templates_are_valid() -> None:
     assert {
         "bbk_notvorrat",
         "bbk_notvorrat_detail",
+        "dk_3_doegn",
         "hausapotheke_basis",
         "hausapotheke_detail",
     } <= templates.keys()
     water = build_item_list(templates["bbk_notvorrat"], 2, 10)[0]
     assert (water["quantity"], water["unit"]) == (40, "l")
+
+    dk_en = {i["name"]: i for i in build_item_list(templates["dk_3_doegn"], 4, 3, "en")}
+    dk_da = {i["name"]: i for i in build_item_list(templates["dk_3_doegn"], 4, 3, "da")}
+    assert (dk_en["Drinking water"]["quantity"], dk_en["Drinking water"]["unit"]) == (36, "l")
+    assert (dk_en["Manual can opener"]["quantity"], dk_en["Manual can opener"]["unit"]) == (1, "pcs")
+    assert (dk_en["Cash"]["quantity"], dk_en["Cash"]["unit"]) == (1000, "DKK")
+    assert (dk_da["Kontanter"]["quantity"], dk_da["Kontanter"]["unit"]) == (1000, "kr.")
+    assert "DR P4" in dk_en["FM radio"]["notes"]
 
 
 def test_user_templates_override_and_report_errors(tmp_path: Path) -> None:

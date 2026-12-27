@@ -314,5 +314,34 @@
       "openpetfoodfacts": "Open Pet Food Facts",
       "openproductsfacts": "Open Products Facts"
     }
+  },
+  "tips": {
+    "title": "Beredskabstips",
+    "subtitle": "Officielle 3-døgns råd (kriseinformation.dk)",
+    "source_label": "Officiel dansk beredskabsguide: kriseinformation.dk",
+    "water_food": {
+      "title": "Vand og mad",
+      "b1": "Beregn 3 L drikkevand pr. person pr. døgn (9 L til 3 døgn), opbevaret mørkt og køligt – husk ekstra til kæledyr.",
+      "b2": "Vælg langtidsholdbar mad uden køl og tilberedning (konserves, knækbrød, nødder) og brug løbende af lageret.",
+      "b3": "Brug kun fødevaregodkendte beholdere til postevand og udskift vandet jævnligt."
+    },
+    "heat_power": {
+      "title": "Varme og strøm",
+      "b1": "Brug aldrig stormkøkken, grill eller gasbrænder indendørs – alvorlig fare for røg- og kulilteforgiftning.",
+      "b2": "Hold powerbanks opladet med lommelygte og ekstra batterier klar; stil stearinlys stabilt og under opsyn.",
+      "b3": "Hvis varmen forsvinder, brug varmt tøj, dyner og tæpper, og ophold jer primært i ét rum."
+    },
+    "comms_info": {
+      "title": "Kommunikation og info",
+      "b1": "Brug FM-radio med batterier/håndsving/solceller (eller bilradio) på DR P4 til beredskabsmeddelelser.",
+      "b2": "Følg officielle opdateringer på kriseinformation.dk, DR og TV 2; send SMS og undgå videoopkald for at skåne nettet.",
+      "b3": "Hav vigtige telefonnumre på papir og aftal planer med familie og naboer."
+    },
+    "hygiene_meds": {
+      "title": "Hygiejne og medicin",
+      "b1": "Hav mindst 7 døgns fast medicin, førstehjælpskasse og jodtabletter (under 40 år, gravide og ammende).",
+      "b2": "Ved vandsvigt: spænd en solid affaldspose over toilettet/en spand med papir/bind, luk den og smid i restaffald (ikke affaldsskakt).",
+      "b3": "Sørg for hånddesinfektion, vådservietter, toiletpapir og nødvendige hygiejneartikler."
+    }
   }
 }

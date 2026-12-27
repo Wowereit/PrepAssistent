@@ -314,5 +314,34 @@
       "openpetfoodfacts": "Open Pet Food Facts",
       "openproductsfacts": "Open Products Facts"
     }
+  },
+  "tips": {
+    "title": "Preparedness Tips",
+    "subtitle": "Official 3-day guidance (kriseinformation.dk)",
+    "source_label": "Official Danish preparedness guide: kriseinformation.dk",
+    "water_food": {
+      "title": "Water & Food",
+      "b1": "Store 3 L drinking water per person per day (9 L for 3 days) in a cool, dark place — plus extra for pets.",
+      "b2": "Choose long-life, no-cook foods (canned goods, crispbread, nuts) and rotate them into everyday meals.",
+      "b3": "Use food-grade containers for tap water and refresh stored water regularly."
+    },
+    "heat_power": {
+      "title": "Heat & Power",
+      "b1": "Never use a camping stove, grill, or gas burner indoors — serious risk of smoke and carbon monoxide poisoning.",
+      "b2": "Keep power banks charged with flashlights and spare batteries ready; keep candles stable and attended.",
+      "b3": "If heating fails, layer up with warm clothes and blankets and stay primarily in one room."
+    },
+    "comms_info": {
+      "title": "Communication & Info",
+      "b1": "Use a battery/crank/solar FM radio (or car radio) tuned to DR P4 for official emergency announcements.",
+      "b2": "Follow verified updates on kriseinformation.dk, DR, and TV 2; use SMS and avoid video calls to spare mobile networks.",
+      "b3": "Keep important phone numbers on paper and agree on plans with family and neighbors."
+    },
+    "hygiene_meds": {
+      "title": "Hygiene & Medicine",
+      "b1": "Keep at least 7 days of regular prescription medication, a first aid kit, and iodine tablets (under 40, pregnant, or breastfeeding).",
+      "b2": "If water fails, line the toilet or a bucket with a heavy-duty waste bag and absorbent paper/pad, seal it, and put in residual waste (never a trash chute).",
+      "b3": "Keep hand sanitizer, wet wipes, toilet paper, and household hygiene supplies stocked."
+    }
   }
 }

@@ -1,0 +1,597 @@
+id: dk_3_doegn
+name:
+  da: "Hjemmeberedskab (3 døgn – DK)"
+  en: "Emergency supply (3 days – DK)"
+description:
+  da: "Optimeret dansk 3-døgns beredskab inkl. detaljeret husapotek, konkrete varenavne til stregkodescanning og holdbarhed efter åbning"
+  en: "Optimized Danish 3-day emergency supply with detailed first aid kit"
+default_persons: 4
+default_days: 3
+
+items:
+  # --- DRIKKEVARER ---
+  - name:
+      da: "Drikkevand"
+      en: "Drinking water"
+    category: getraenke
+    unit: l
+    per_person_per_day: 3
+    step: 1.5
+    water_per_unit: 1
+    shelf_life_days: 365
+    notes:
+      da: "3 liter pr. person pr. døgn (rundet til 1,5 L flasker) – husk ekstra til evt. kæledyr"
+      en: "3 litres per person per day (rounded to 1.5 L bottles) – remember extra for any pets"
+
+  - name:
+      da: "Kaffe"
+      en: "Coffee"
+    category: getraenke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 365
+    opened_shelf_life_days: 30
+
+  - name:
+      da: "Te"
+      en: "Tea"
+    category: getraenke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+
+  # --- FØDEVARER (konkrete navne til bedre stregkode-match) ---
+  - name:
+      da: "Knækbrød"
+      en: "Crispbread"
+    category: lebensmittel
+    unit: pack
+    per_person_per_day: 0.66
+    kcal_per_unit: 900
+    shelf_life_days: 180
+    opened_shelf_life_days: 30
+
+  - name:
+      da: "Leverpostej"
+      en: "Liver pate"
+    category: lebensmittel
+    unit: can
+    fixed: 4
+    kcal_per_unit: 350
+    shelf_life_days: 730
+    opened_shelf_life_days: 4
+
+  - name:
+      da: "Makrel i tomat"
+      en: "Mackerel in tomato"
+    category: lebensmittel
+    unit: can
+    fixed: 4
+    kcal_per_unit: 250
+    shelf_life_days: 730
+    opened_shelf_life_days: 2
+
+  - name:
+      da: "Tun"
+      en: "Tuna"
+    category: lebensmittel
+    unit: can
+    fixed: 4
+    kcal_per_unit: 200
+    shelf_life_days: 730
+    opened_shelf_life_days: 2
+
+  - name:
+      da: "Hakkede tomater"
+      en: "Chopped tomatoes"
+    category: lebensmittel
+    unit: can
+    fixed: 6
+    kcal_per_unit: 100
+    shelf_life_days: 730
+    opened_shelf_life_days: 3
+
+  - name:
+      da: "Kikærter"
+      en: "Chickpeas"
+    category: lebensmittel
+    unit: can
+    fixed: 3
+    kcal_per_unit: 300
+    shelf_life_days: 730
+    opened_shelf_life_days: 3
+
+  - name:
+      da: "Kidneybønner"
+      en: "Kidney beans"
+    category: lebensmittel
+    unit: can
+    fixed: 3
+    kcal_per_unit: 300
+    shelf_life_days: 730
+    opened_shelf_life_days: 3
+
+  - name:
+      da: "Majs"
+      en: "Sweetcorn"
+    category: lebensmittel
+    unit: can
+    fixed: 4
+    kcal_per_unit: 150
+    shelf_life_days: 730
+    opened_shelf_life_days: 3
+
+  - name:
+      da: "Færdigret på dåse"
+      en: "Canned ready meal"
+    category: lebensmittel
+    unit: can
+    per_person: 1
+    kcal_per_unit: 450
+    shelf_life_days: 730
+    opened_shelf_life_days: 2
+    notes:
+      da: "Til dage uden mulighed for madlavning"
+      en: "For days without cooking facilities"
+
+  - name:
+      da: "Pasta"
+      en: "Pasta"
+    category: lebensmittel
+    unit: kg
+    per_person_per_day: 0.15
+    step: 0.5
+    kcal_per_unit: 3500
+    shelf_life_days: 730
+
+  - name:
+      da: "Ris"
+      en: "Rice"
+    category: lebensmittel
+    unit: kg
+    fixed: 1
+    step: 0.5
+    kcal_per_unit: 3500
+    shelf_life_days: 730
+
+  - name:
+      da: "Havregryn"
+      en: "Rolled oats"
+    category: lebensmittel
+    unit: kg
+    per_person_per_day: 0.165
+    step: 0.5
+    kcal_per_unit: 3700
+    shelf_life_days: 365
+
+  - name:
+      da: "Peanutbutter"
+      en: "Peanut butter"
+    category: lebensmittel
+    unit: jar
+    fixed: 1
+    kcal_per_unit: 2000
+    shelf_life_days: 365
+    opened_shelf_life_days: 90
+
+  - name:
+      da: "Nødder"
+      en: "Nuts"
+    category: lebensmittel
+    unit: pack
+    per_person_per_day: 0.25
+    kcal_per_unit: 600
+    shelf_life_days: 270
+    opened_shelf_life_days: 30
+
+  - name:
+      da: "Planteolie"
+      en: "Vegetable oil"
+    category: lebensmittel
+    unit: l
+    fixed: 0.5
+    step: 0.5
+    kcal_per_unit: 8800
+    shelf_life_days: 365
+    opened_shelf_life_days: 180
+
+  - name:
+      da: "Pesto"
+      en: "Pesto"
+    category: lebensmittel
+    unit: jar
+    fixed: 2
+    kcal_per_unit: 700
+    shelf_life_days: 365
+    opened_shelf_life_days: 7
+
+  - name:
+      da: "Syltetøj"
+      en: "Jam"
+    category: lebensmittel
+    unit: jar
+    fixed: 1
+    kcal_per_unit: 900
+    shelf_life_days: 365
+    opened_shelf_life_days: 30
+
+  - name:
+      da: "Honning"
+      en: "Honey"
+    category: lebensmittel
+    unit: jar
+    fixed: 1
+    kcal_per_unit: 1500
+    shelf_life_days: 1095
+
+  - name:
+      da: "Langtidsholdbar mælk"
+      en: "UHT milk"
+    category: lebensmittel
+    unit: l
+    per_person_per_day: 0.33
+    step: 1
+    kcal_per_unit: 450
+    shelf_life_days: 180
+    opened_shelf_life_days: 4
+
+  - name:
+      da: "Salt, peber og bouillon"
+      en: "Salt, pepper and stock"
+    category: lebensmittel
+    unit: pack
+    fixed: 1
+    shelf_life_days: 1095
+
+  # --- HUSAPOTEK & MEDICIN ---
+  - name:
+      da: "Personlig fast medicin"
+      en: "Personal medication"
+    category: hausapotheke
+    unit: daily_dose
+    fixed: 7
+    shelf_life_days: 365
+    notes:
+      da: "Mindst til 7 døgn"
+      en: "At least 7 days' supply"
+
+  - name:
+      da: "Jodtabletter"
+      en: "Iodine tablets"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 1825
+    notes:
+      da: "Til personer under 40 år samt gravide og ammende"
+      en: "For people under 40, pregnant and breastfeeding women"
+
+  - name:
+      da: "Paracetamol 500 mg"
+      en: "Paracetamol 500 mg"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+
+  - name:
+      da: "Paracetamol (børnedosis)"
+      en: "Paracetamol (pediatric)"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+    notes:
+      da: "Mikstur eller smeltetabletter i passende dosis"
+      en: "Oral suspension or orodispersible tablets in appropriate dose"
+
+  - name:
+      da: "Ibuprofen 400 mg"
+      en: "Ibuprofen 400 mg"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+
+  - name:
+      da: "Loperamid (diarré)"
+      en: "Loperamide (diarrhea)"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+
+  - name:
+      da: "Væskeerstatning"
+      en: "Oral rehydration salts"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+    shelf_life_days: 730
+    notes:
+      da: "Pulverbreve (ca. 10 stk.)"
+      en: "Powder sachets (approx. 10 pcs)"
+
+  - name:
+      da: "Sårdesinfektion (spray)"
+      en: "Wound disinfectant spray"
+    category: hausapotheke
+    unit: bottle
+    fixed: 1
+    shelf_life_days: 730
+    opened_shelf_life_days: 180
+
+  - name:
+      da: "Plastre (assorterede)"
+      en: "Assorted plasters"
+    category: hausapotheke
+    unit: pack
+    fixed: 2
+
+  - name:
+      da: "Plasterrulle"
+      en: "Medical tape"
+    category: hausapotheke
+    unit: roll
+    fixed: 1
+
+  - name:
+      da: "Vabelplastre"
+      en: "Blister plasters"
+    category: hausapotheke
+    unit: pack
+    fixed: 1
+
+  - name:
+      da: "Gazebind"
+      en: "Gauze bandage"
+    category: hausapotheke
+    unit: pcs
+    fixed: 4
+
+  - name:
+      da: "Elastikbind"
+      en: "Elastic bandage"
+    category: hausapotheke
+    unit: pcs
+    fixed: 2
+
+  - name:
+      da: "Sterile kompresser"
+      en: "Sterile compresses"
+    category: hausapotheke
+    unit: pcs
+    fixed: 10
+    shelf_life_days: 1095
+
+  - name:
+      da: "Forbindingspakker"
+      en: "First aid dressings"
+    category: hausapotheke
+    unit: pcs
+    fixed: 3
+    shelf_life_days: 1095
+
+  - name:
+      da: "Trekantklæde"
+      en: "Triangular bandage"
+    category: hausapotheke
+    unit: pcs
+    fixed: 1
+
+  - name:
+      da: "Engangshandsker"
+      en: "Disposable gloves"
+    category: hausapotheke
+    unit: pair
+    fixed: 10
+
+  - name:
+      da: "Redningstæppe"
+      en: "Emergency blanket"
+    category: hausapotheke
+    unit: pcs
+    fixed: 2
+
+  - name:
+      da: "Febertermometer"
+      en: "Thermometer"
+    category: hausapotheke
+    unit: pcs
+    fixed: 1
+
+  - name:
+      da: "Forbindingssaks, pincet & flåttang"
+      en: "Bandage scissors, tweezers & tick remover"
+    category: hausapotheke
+    unit: pcs
+    fixed: 1
+
+  # --- HYGIEJNE & PLEJE ---
+  - name:
+      da: "Toiletpapir"
+      en: "Toilet paper"
+    category: drogerie
+    unit: roll
+    per_person_per_day: 0.5
+    step: 2
+
+  - name:
+      da: "Hånddesinfektion"
+      en: "Hand sanitizer"
+    category: drogerie
+    unit: bottle
+    fixed: 2
+    shelf_life_days: 730
+
+  - name:
+      da: "Vådservietter"
+      en: "Wet wipes"
+    category: drogerie
+    unit: pack
+    fixed: 2
+    shelf_life_days: 730
+    opened_shelf_life_days: 60
+
+  - name:
+      da: "Sæbe"
+      en: "Soap"
+    category: drogerie
+    unit: pcs
+    fixed: 2
+
+  - name:
+      da: "Tandpasta"
+      en: "Toothpaste"
+    category: drogerie
+    unit: tube
+    fixed: 1
+    shelf_life_days: 730
+
+  - name:
+      da: "Hygiejneartikler (bind/tamponer)"
+      en: "Sanitary products"
+    category: drogerie
+    unit: pack
+    fixed: 1
+
+  - name:
+      da: "Solide affaldsposer"
+      en: "Heavy-duty waste bags"
+    category: drogerie
+    unit: roll
+    fixed: 1
+    notes:
+      da: "Til afføring ved vandsvigt"
+      en: "For waste disposal if water fails"
+
+  # --- HUSHOLDNING, VARME & NØDSTRØM ---
+  - name:
+      da: "Stormkøkken / gas til grill"
+      en: "Camping stove / grill gas"
+    category: haushalt
+    unit: pcs
+    fixed: 1
+    notes:
+      da: "Kun til udendørs brug (fare for kulilte)"
+      en: "Outdoor use only (risk of carbon monoxide)"
+
+  - name:
+      da: "Manuel dåseåbner"
+      en: "Manual can opener"
+    category: haushalt
+    unit: pcs
+    fixed: 1
+    notes:
+      da: "Til dåsemad uden trækring ved strømsvigt"
+      en: "For canned food without pull-tabs during a power outage"
+
+  - name:
+      da: "Tæpper, dyner og varmt tøj"
+      en: "Blankets and warm clothes"
+    category: haushalt
+    unit: pcs
+    per_person: 1
+
+  - name:
+      da: "Powerbank"
+      en: "Power bank"
+    category: haushalt
+    unit: pcs
+    fixed: 1
+    shelf_life_days: 180
+    notes:
+      da: "Tjek og genoplad hver 6. måned"
+      en: "Check and recharge every 6 months"
+
+  - name:
+      da: "Lommelygte"
+      en: "Flashlight"
+    category: haushalt
+    unit: pcs
+    fixed: 2
+
+  - name:
+      da: "Batterier AA"
+      en: "AA batteries"
+    category: haushalt
+    unit: pcs
+    fixed: 8
+    step: 4
+    shelf_life_days: 1095
+
+  - name:
+      da: "Batterier AAA"
+      en: "AAA batteries"
+    category: haushalt
+    unit: pcs
+    fixed: 8
+    step: 4
+    shelf_life_days: 1095
+
+  - name:
+      da: "FM-radio"
+      en: "FM radio"
+    category: haushalt
+    unit: pcs
+    fixed: 1
+    notes:
+      da: "Batteri/håndsving/solceller – alternativt bilradio (DR P4 på FM; noter din lokale frekvens)"
+      en: "Battery/hand-crank/solar – or car radio (DR P4 on FM; note your local frequency)"
+
+  - name:
+      da: "Stearinlys"
+      en: "Candles"
+    category: haushalt
+    unit: pack
+    fixed: 1
+
+  - name:
+      da: "Tændstikker & lighter"
+      en: "Matches & lighter"
+    category: haushalt
+    unit: pack
+    fixed: 1
+
+  # --- DOKUMENTER & BETALING ---
+  - name:
+      da: "Kontanter"
+      en: "Cash"
+    category: dokumente
+    unit:
+      da: "kr."
+      en: "DKK"
+    per_person: 250
+    notes:
+      da: "Mønter og små sedler"
+      en: "Coins and small bills"
+
+  - name:
+      da: "Fysiske betalingskort"
+      en: "Physical payment cards"
+    category: dokumente
+    unit: pcs
+    fixed: 2
+    notes:
+      da: "Forskellige mærker + husk pinkoder"
+      en: "Different brands + remember PIN codes"
+
+  - name:
+      da: "Liste med vigtige telefonnumre"
+      en: "Emergency contact list"
+    category: dokumente
+    unit: pcs
+    fixed: 1
+    notes:
+      da: "På papir + aftaler med familie og naboer"
+      en: "On paper + agreements with family and neighbors"
+
+  - name:
+      da: "Kopi af vigtige dokumenter"
+      en: "Copies of important documents"
+    category: dokumente
+    unit: folder
+    fixed: 1
+    notes:
+      da: "Pas, forsikringer, medicinplan og evt. vejkort"
+      en: "Passports, insurance, medication plan and road map"

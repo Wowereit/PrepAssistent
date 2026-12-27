@@ -13,6 +13,7 @@ const DIALOG_UNITS = ["pcs", "kg", "g", "l", "ml", "pack", "can", "jar", "bottle
 const EMPTY_FILTER = { text: "", category: "", status: "", location: "", shopping: false };
 const NO_LOCATION = "\u0000";
 const NEW_ITEM = "__new";
+const TIPS_STORAGE_KEY = "prep_assistent_tips_open";
 
 class PrepAssistentPanel extends HTMLElement {
   constructor() {
@@ -30,6 +31,7 @@ class PrepAssistentPanel extends HTMLElement {
     this._tpl = { id: null, persons: 2, days: 10, mode: "new", listId: "", listName: "", preview: null };
     this._dialog = null;
     this._unsub = null;
+    this._tipsOpen = this._loadTipsOpen();
     this._i18n = new I18n();
   }
 
@@ -252,6 +254,17 @@ class PrepAssistentPanel extends HTMLElement {
         ev.target.value = "";
       }
     });
+    // toggle does not bubble, hence capture
+    root.addEventListener(
+      "toggle",
+      (ev) => {
+        if (ev.target?.id === "prep-tips") {
+          this._tipsOpen = Boolean(ev.target.open);
+          this._saveTipsOpen(this._tipsOpen);
+        }
+      },
+      { capture: true },
+    );
   }
 
   _renderError(err) {
@@ -400,7 +413,67 @@ class PrepAssistentPanel extends HTMLElement {
         <button class="card list-card add" data-action="add-list">
           <ha-icon icon="mdi:plus"></ha-icon><span>${t("overview.new_list")}</span>
         </button>
-      </div>`;
+      </div>
+      ${this._renderTips()}`;
+  }
+
+  _loadTipsOpen() {
+    try {
+      return localStorage.getItem(TIPS_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  _saveTipsOpen(open) {
+    try {
+      localStorage.setItem(TIPS_STORAGE_KEY, open ? "1" : "0");
+    } catch {
+      // ignore storage errors (e.g. restricted browser contexts)
+    }
+  }
+
+  _renderTips() {
+    const t = (key, params) => esc(this._t(key, params));
+    const blocks = [
+      ["water_food", "mdi:water-outline"],
+      ["heat_power", "mdi:flash-outline"],
+      ["comms_info", "mdi:radio"],
+      ["hygiene_meds", "mdi:medical-bag"],
+    ];
+    const cards = blocks
+      .map(
+        ([id, icon]) => `
+        <article class="tip-card">
+          <div class="tip-head">
+            <ha-icon icon="${icon}"></ha-icon>
+            <span>${t(`tips.${id}.title`)}</span>
+          </div>
+          <ul>
+            <li>${t(`tips.${id}.b1`)}</li>
+            <li>${t(`tips.${id}.b2`)}</li>
+            <li>${t(`tips.${id}.b3`)}</li>
+          </ul>
+        </article>`,
+      )
+      .join("");
+    return `
+      <details class="card tips-section" id="prep-tips"${this._tipsOpen ? " open" : ""}>
+        <summary class="tips-summary">
+          <ha-icon class="tips-chevron" icon="mdi:chevron-right"></ha-icon>
+          <ha-icon class="tips-icon" icon="mdi:shield-check-outline"></ha-icon>
+          <span class="tips-title">${t("tips.title")}</span>
+          <span class="sub tips-subtitle">${t("tips.subtitle")}</span>
+        </summary>
+        <div class="tips-body">
+          <div class="tips-grid">${cards}</div>
+          <div class="tips-footer">
+            <a href="https://kriseinformation.dk/" target="_blank" rel="noopener noreferrer">
+              <ha-icon icon="mdi:open-in-new"></ha-icon><span>${t("tips.source_label")}</span>
+            </a>
+          </div>
+        </div>
+      </details>`;
   }
 
   /** Reichweite für die Haushaltsgröße oder eine im Panel gewählte Personenzahl. */
@@ -1783,9 +1856,45 @@ const STYLES = `
   .form-grid .span2 { grid-column: span 2; }
   .form-error { color: var(--pa-error); font-size: 13px; min-height: 18px; margin-top: 8px; }
 
+  .tips-section { margin-top: 24px; padding: 0; overflow: hidden; }
+  .tips-summary {
+    list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 12px 16px; cursor: pointer; user-select: none;
+  }
+  .tips-summary::-webkit-details-marker { display: none; }
+  .tips-chevron { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex: none; }
+  .tips-section[open] .tips-chevron { rotate: 90deg; }
+  @media (prefers-reduced-motion: no-preference) {
+    .tips-chevron { transition: rotate 0.2s; }
+  }
+  .tips-icon { --mdc-icon-size: 20px; color: var(--primary-color); flex: none; }
+  .tips-title { font-weight: 500; font-size: 15px; }
+  .tips-subtitle { margin-top: 0; margin-left: auto; }
+  .tips-body { padding: 0 16px 16px; border-top: 1px solid var(--divider-color); }
+  .tips-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 12px; }
+  .tip-card {
+    padding: 12px 14px; border-radius: 8px;
+    background: var(--secondary-background-color, rgba(0,0,0,.03));
+    border: 1px solid var(--divider-color);
+  }
+  .tip-head { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; margin-bottom: 6px; }
+  .tip-head ha-icon { --mdc-icon-size: 18px; color: var(--primary-color); flex: none; }
+  .tip-card ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--primary-text-color); }
+  .tip-card li { margin-bottom: 4px; }
+  .tip-card li:last-child { margin-bottom: 0; }
+  .tips-footer { margin-top: 12px; font-size: 12.5px; text-align: right; }
+  .tips-footer a {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--primary-color); text-decoration: none;
+  }
+  .tips-footer a:hover { text-decoration: underline; }
+  .tips-footer ha-icon { --mdc-icon-size: 14px; }
+
   @media (max-width: 900px) {
     .stats { grid-template-columns: repeat(2, 1fr); }
     .columns, .columns.even { grid-template-columns: 1fr; }
+    .tips-grid { grid-template-columns: 1fr; }
+    .tips-subtitle { margin-left: 0; width: 100%; padding-left: 28px; }
     .tpl-form { grid-template-columns: 1fr; }
     .item-row { grid-template-columns: 1fr auto; grid-template-areas: "name exp" "qty actions"; row-gap: 6px; }
     .item-row.selecting { grid-template-columns: auto 1fr auto; grid-template-areas: "check name exp" "check qty actions"; }
