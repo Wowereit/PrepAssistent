@@ -21,6 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PrepConfigEntry
+from .calc import shopping_description, shopping_summary
 from .const import SIGNAL_UPDATED
 from .manager import PrepError, PrepManager
 from .sensor import device_info
@@ -32,14 +33,6 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     async_add_entities([PrepShoppingList(entry.runtime_data, entry.entry_id)])
-
-
-def _summary(item: dict[str, Any]) -> str:
-    return f"{item['name']} ({item['missing']:g} {item['unit']})".replace(" )", ")")
-
-
-def _description(item: dict[str, Any]) -> str:
-    return " · ".join(part for part in (item["list_name"], item.get("location")) if part)
 
 
 class PrepShoppingList(TodoListEntity):
@@ -74,8 +67,8 @@ class PrepShoppingList(TodoListEntity):
         self._attr_todo_items = [
             TodoItem(
                 uid=item["id"],
-                summary=_summary(item),
-                description=_description(item) or None,
+                summary=shopping_summary(item),
+                description=shopping_description(item) or None,
                 status=TodoItemStatus.NEEDS_ACTION,
             )
             for item in missing

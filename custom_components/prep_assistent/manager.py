@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, time, timedelta
 import logging
 from pathlib import Path
@@ -9,8 +10,10 @@ from typing import Any
 import uuid
 
 from homeassistant.components import persistent_notification
+from homeassistant.components.todo import TodoListEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
@@ -19,14 +22,21 @@ from homeassistant.util import dt as dt_util
 from .calc import (
     INT_FIELDS,
     NUTRITION_FIELDS,
+    batch_group_key,
     build_item_list,
     calculate_quantity,
     load_templates,
     localize_item,
+    normalize_text,
+    shopping_description,
+    shopping_summary,
     slug,
     supply_range,
+    todo_match_keys,
 )
 from .const import (
+    CONF_EXTERNAL_TODO_AUTO_SYNC,
+    CONF_EXTERNAL_TODO_ENTITY,
     CONF_HOUSEHOLD_PERSONS,
     CONF_KCAL_PER_DAY,
     CONF_NOTIFY_SERVICE,
@@ -36,6 +46,7 @@ from .const import (
     CONF_WATER_PER_DAY,
     DEFAULT_CATEGORIES,
     DEFAULT_CATEGORY,
+    DEFAULT_EXTERNAL_TODO_AUTO_SYNC,
     DEFAULT_HOUSEHOLD_PERSONS,
     DEFAULT_KCAL_PER_DAY,
     DEFAULT_NOTIFY_TIME,
@@ -62,6 +73,7 @@ from .products import (
     display_name,
     kcal_for_unit,
     matches,
+    normalize_barcode,
     pack_amount,
     water_for_unit,
 )
@@ -83,6 +95,7 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "kcal_per_unit": None,
     "water_per_unit": None,
     "barcode": None,
+    "barcodes": (),
 }
 # Einheiten, in die Packungsgrößen umgerechnet werden (sonst zählt eine Packung als 1)
 SIZE_UNITS = ("kg", "g", "l", "ml")
@@ -111,6 +124,53 @@ def _clean_optional_number(value: Any) -> Any:
     return None if value == "" else value
 
 
+def _normalize_barcodes(
+    raw_barcodes: Any, legacy_barcode: Any = None, *, strict: bool = False
+) -> list[str]:
+    """Normalisiert Barcodes aus Liste und Legacy-Feld, ohne Duplikate und mit stabiler Reihenfolge."""
+    candidates: list[Any] = []
+    if isinstance(raw_barcodes, (list, tuple, set)):
+        candidates.extend(raw_barcodes)
+    if isinstance(legacy_barcode, str):
+        candidates.append(legacy_barcode)
+    result: list[str] = []
+    seen: set[str] = set()
+    for entry in candidates:
+        if entry is None:
+            continue
+        raw = entry if isinstance(entry, str) else str(entry)
+        if not raw.strip():
+            continue
+        try:
+            code = normalize_barcode(raw)
+        except ValueError:
+            if strict:
+                raise
+            code = raw.strip()
+        if code and code not in seen:
+            seen.add(code)
+            result.append(code)
+    return result
+
+
+def _migrate_item(raw_item: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Ergänzt Standardfelder und migriert Legacy-Barcodes verlustfrei."""
+    item = {**ITEM_DEFAULTS, **raw_item}
+    raw_barcodes = raw_item.get("barcodes")
+    raw_barcode = raw_item.get("barcode")
+    barcodes = _normalize_barcodes(raw_barcodes, raw_barcode, strict=False)
+    primary = barcodes[0] if barcodes else None
+    changed = (
+        "barcodes" not in raw_item
+        or not isinstance(raw_barcodes, list)
+        or raw_barcodes != barcodes
+        or raw_barcode != primary
+    )
+    item["barcodes"] = barcodes
+    item["barcode"] = primary
+    return item, changed
+
+
 class PrepManager:
     """Verwaltet Listen, Artikel, Kategorien und Vorlagen."""
 
@@ -129,6 +189,9 @@ class PrepManager:
             hass, Store(hass, STORAGE_VERSION, PRODUCTS_STORAGE_KEY), USER_AGENT
         )
         self._unsubs: list[CALLBACK_TYPE] = []
+        self._sync_lock = asyncio.Lock()
+        self._auto_sync_pending = False
+        self._auto_sync_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ setup
 
@@ -149,6 +212,16 @@ class PrepManager:
         return float(self.entry.options.get(CONF_WATER_PER_DAY, DEFAULT_WATER_PER_DAY))
 
     @property
+    def external_todo_entity(self) -> str | None:
+        return (self.entry.options.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip() or None
+
+    @property
+    def external_todo_auto_sync(self) -> bool:
+        return bool(
+            self.entry.options.get(CONF_EXTERNAL_TODO_AUTO_SYNC, DEFAULT_EXTERNAL_TODO_AUTO_SYNC)
+        )
+
+    @property
     def user_template_dir(self) -> Path:
         return Path(self.hass.config.path(USER_TEMPLATE_DIR))
 
@@ -164,10 +237,17 @@ class PrepManager:
         data = await self._store.async_load()
         if data:
             self.lists = {lst["id"]: lst for lst in data.get("lists", [])}
-            # Neue Felder älterer Datenstände mit Standardwerten ergänzen
-            self.items = {item["id"]: {**ITEM_DEFAULTS, **item} for item in data.get("items", [])}
+            # Neue Felder älterer Datenstände ergänzen und Legacy-Barcodes verlustfrei migrieren
+            migrated_any = False
+            self.items = {}
+            for raw_item in data.get("items", []):
+                item, migrated = _migrate_item(raw_item)
+                self.items[item["id"]] = item
+                migrated_any = migrated_any or migrated
             self.categories = data.get("categories") or [dict(c) for c in DEFAULT_CATEGORIES]
             self.locations = data.get("locations", [])
+            if migrated_any:
+                self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         else:
             self.categories = [dict(c) for c in DEFAULT_CATEGORIES]
             self._add_list(self.tr("default_list"), "")
@@ -197,6 +277,14 @@ class PrepManager:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        self._auto_sync_pending = False
+        if self._auto_sync_task is not None and not self._auto_sync_task.done():
+            self._auto_sync_task.cancel()
+            try:
+                await self._auto_sync_task
+            except asyncio.CancelledError:
+                pass
+        self._auto_sync_task = None
         await self._store.async_save(self._data_to_save())
         await self.products.async_save()
 
@@ -213,6 +301,8 @@ class PrepManager:
     def _changed(self) -> None:
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        if self.external_todo_auto_sync and self.external_todo_entity:
+            self._schedule_auto_sync()
 
     @callback
     def _midnight(self, _now: datetime) -> None:
@@ -239,9 +329,10 @@ class PrepManager:
                 return opened_expiry, "opened"
         return (expiry, "expiry") if expiry else (None, None)
 
-    def decorate_item(self, item: dict[str, Any], today: date) -> dict[str, Any]:
-        """Ergänzt Status, Resttage, maßgebliches Ablaufdatum und Fehlmenge."""
-        out = dict(item)
+    def _batch_status(
+        self, item: dict[str, Any], today: date
+    ) -> tuple[str | None, str | None, int | None, str]:
+        """Berechnet maßgebliches Ablaufdatum, Quelle, Resttage und Status einer Charge."""
         days_left: int | None = None
         status = STATUS_NONE
         expiry, source = self.effective_expiry(item)
@@ -253,18 +344,90 @@ class PrepManager:
                 status = STATUS_EXPIRING
             else:
                 status = STATUS_OK
-        target = item.get("target_quantity")
+        return expiry, source, days_left, status
+
+    def _group_aggregates(self, today: date) -> dict[tuple[str, str, str], dict[str, Any]]:
+        """Aggregiert nicht-abgelaufenen Bestand, Soll-Menge und Fehlmenge je Artikelgruppe."""
+        grouped: dict[tuple[str, str, str], list[tuple[dict[str, Any], str]]] = {}
+        for item in self.items.values():
+            key = batch_group_key(item)
+            _, _, _, status = self._batch_status(item, today)
+            grouped.setdefault(key, []).append((item, status))
+
+        aggregates: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for key, members in grouped.items():
+            group_quantity = round(
+                sum(
+                    i["quantity"]
+                    for i, st in members
+                    if i.get("quantity", 0) > 0 and st != STATUS_EXPIRED
+                ),
+                3,
+            )
+            targets = [i["target_quantity"] for i, _ in members if i.get("target_quantity")]
+            group_target = max(targets) if targets else None
+            group_missing = round(max(group_target - group_quantity, 0), 3) if group_target else 0
+            primary_item, _ = min(
+                members,
+                key=lambda pair: (
+                    0 if (pair[0].get("target_quantity") or 0) > 0 else 1,
+                    -float(pair[0].get("target_quantity") or 0),
+                    pair[0].get("created_at") or "",
+                    pair[0]["id"],
+                ),
+            )
+            aggregates[key] = {
+                "group_quantity": group_quantity,
+                "group_target_quantity": group_target,
+                "group_missing": group_missing,
+                "batch_count": len(members),
+                "primary_id": primary_item["id"],
+            }
+        return aggregates
+
+    def decorate_item(
+        self,
+        item: dict[str, Any],
+        today: date,
+        groups: dict[tuple[str, str, str], dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Ergänzt Status, Resttage, maßgebliches Ablaufdatum, Gruppenwerte und Fehlmenge."""
+        out = dict(item)
+        barcodes = self.item_barcodes(item)
+        out["barcodes"] = barcodes
+        out["barcode"] = barcodes[0] if barcodes else None
+        expiry, source, days_left, status = self._batch_status(item, today)
+        if groups is None:
+            groups = self._group_aggregates(today)
+        group = groups.get(batch_group_key(item))
+        if group is None:
+            qty = item["quantity"] if item.get("quantity", 0) > 0 and status != STATUS_EXPIRED else 0
+            target = item.get("target_quantity") or None
+            group = {
+                "group_quantity": round(qty, 3),
+                "group_target_quantity": target,
+                "group_missing": round(max(target - qty, 0), 3) if target else 0,
+                "batch_count": 1,
+                "primary_id": item["id"],
+            }
+        is_primary = item["id"] == group["primary_id"]
         out["effective_expiry"] = expiry
         out["expiry_source"] = source
         out["days_left"] = days_left
         out["status"] = status
-        out["missing"] = round(max(target - item.get("quantity", 0), 0), 3) if target else 0
+        out["group_quantity"] = group["group_quantity"]
+        out["group_target_quantity"] = group["group_target_quantity"]
+        out["group_missing"] = group["group_missing"]
+        out["batch_count"] = group["batch_count"]
+        out["is_primary_batch"] = is_primary
+        out["missing"] = group["group_missing"] if is_primary else 0
         out["list_name"] = self.lists.get(item["list_id"], {}).get("name", "")
         return out
 
     def decorated_items(self) -> list[dict[str, Any]]:
         today = self.today()
-        return [self.decorate_item(item, today) for item in self.items.values()]
+        groups = self._group_aggregates(today)
+        return [self.decorate_item(item, today, groups) for item in self.items.values()]
 
     def supply_range(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         return supply_range(items, self.household_persons, self.kcal_per_day, self.water_per_day)
@@ -295,6 +458,8 @@ class PrepManager:
                 "kcal_per_day": self.kcal_per_day,
                 "water_per_day": self.water_per_day,
                 "user_template_dir": str(self.user_template_dir),
+                CONF_EXTERNAL_TODO_ENTITY: self.external_todo_entity,
+                CONF_EXTERNAL_TODO_AUTO_SYNC: self.external_todo_auto_sync,
             },
             "today": self.today().isoformat(),
         }
@@ -380,9 +545,12 @@ class PrepManager:
 
     def _add_item(self, list_id: str, fields: dict[str, Any]) -> dict[str, Any]:
         now = _now_iso()
+        barcodes = _normalize_barcodes(fields.get("barcodes"), fields.get("barcode"), strict=True)
         item = {
             **ITEM_DEFAULTS,
             **fields,
+            "barcodes": barcodes,
+            "barcode": barcodes[0] if barcodes else None,
             "id": uuid.uuid4().hex,
             "list_id": list_id,
             "created_at": now,
@@ -405,7 +573,15 @@ class PrepManager:
     @callback
     def update_item(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         item = self._get_item(item_id)
-        changes = self._validate_item_fields(changes)
+        changes = dict(self._validate_item_fields(changes))
+        if "barcodes" in changes:
+            barcodes = _normalize_barcodes(changes["barcodes"], strict=True)
+            changes["barcodes"] = barcodes
+            changes["barcode"] = barcodes[0] if barcodes else None
+        elif "barcode" in changes:
+            barcodes = _normalize_barcodes(None, changes["barcode"], strict=True)
+            changes["barcodes"] = barcodes
+            changes["barcode"] = barcodes[0] if barcodes else None
         self._check_dates({**item, **changes})
         item.update(changes)
         item["updated_at"] = _now_iso()
@@ -436,8 +612,24 @@ class PrepManager:
         vorherigen Bestand und wird daher entfernt.
         """
         today = self.today()
-        if item.get("target_quantity"):
-            item["quantity"] = max(item["quantity"], item["target_quantity"])
+        _, _, _, status = self._batch_status(item, today)
+        key = batch_group_key(item)
+        members = [i for i in self.items.values() if batch_group_key(i) == key]
+        targets = [i["target_quantity"] for i in members if i.get("target_quantity")]
+        group_target = max(targets) if targets else None
+        other_valid_qty = sum(
+            i["quantity"]
+            for i in members
+            if i["id"] != item["id"]
+            and i.get("quantity", 0) > 0
+            and self._batch_status(i, today)[3] != STATUS_EXPIRED
+        )
+        if group_target:
+            needed = round(max(group_target - other_valid_qty, 0), 3)
+            if status == STATUS_EXPIRED:
+                item["quantity"] = needed
+            else:
+                item["quantity"] = max(item["quantity"], needed)
         item["purchase_date"] = today.isoformat()
         item["opened_date"] = None
         if item.get("shelf_life_days"):
@@ -464,18 +656,27 @@ class PrepManager:
         name = name.strip()
         if not name:
             raise PrepError("name_missing")
-        lower = name.lower()
+        norm_name = normalize_text(name)
+        today = self.today()
+        groups = self._group_aggregates(today)
         match = min(
-            (i for i in self.items.values() if i["name"].lower() == lower),
-            key=lambda i: i["created_at"],
+            (i for i in self.items.values() if normalize_text(i["name"]) == norm_name),
+            key=lambda i: (
+                0 if (i.get("target_quantity") or 0) > 0 else 1,
+                i["created_at"],
+                i["id"],
+            ),
             default=None,
         )
         if match:
-            target = max(match.get("target_quantity") or 0, match["quantity"]) + amount
-            match["target_quantity"] = round(target, 3)
-            match["updated_at"] = _now_iso()
+            group = groups[batch_group_key(match)]
+            primary = self.items[group["primary_id"]]
+            group_target = group["group_target_quantity"] or 0
+            group_quantity = group["group_quantity"]
+            primary["target_quantity"] = round(max(group_target, group_quantity) + amount, 3)
+            primary["updated_at"] = _now_iso()
             self._changed()
-            return match
+            return primary
         if (lst := self.default_list()) is None:
             raise PrepError("no_list")
         item = self._add_item(
@@ -489,9 +690,26 @@ class PrepManager:
     def clear_need(self, item_ids: list[str]) -> None:
         """Nimmt Artikel von der Einkaufsliste, ohne sie zu löschen (Soll = Bestand)."""
         items = [self._get_item(item_id) for item_id in item_ids]
+        today = self.today()
+        groups = self._group_aggregates(today)
+        now = _now_iso()
+        handled_groups: set[tuple[str, str, str]] = set()
         for item in items:
-            item["target_quantity"] = item["quantity"] or None
-            item["updated_at"] = _now_iso()
+            key = batch_group_key(item)
+            if key in handled_groups:
+                continue
+            handled_groups.add(key)
+            group = groups[key]
+            primary_id = group["primary_id"]
+            group_quantity = group["group_quantity"]
+            for member in self.items.values():
+                if batch_group_key(member) != key:
+                    continue
+                if member["id"] == primary_id:
+                    member["target_quantity"] = group_quantity or None
+                else:
+                    member["target_quantity"] = None
+                member["updated_at"] = now
         self._changed()
 
     @callback
@@ -513,6 +731,7 @@ class PrepManager:
         item["quantity"] = round(item["quantity"] - 1, 3)
         item["updated_at"] = _now_iso()
         fields = {k: v for k, v in item.items() if k not in SPLIT_SKIP and k != "list_id"}
+        fields["barcodes"] = list(self.item_barcodes(item))
         opened = self._add_item(item["list_id"], {**fields, "quantity": 1.0, "opened_date": today})
         self._changed()
         return opened
@@ -540,9 +759,23 @@ class PrepManager:
 
     # --------------------------------------------------------------- barcodes
 
+    @staticmethod
+    def item_barcodes(item: dict[str, Any]) -> list[str]:
+        """Gibt die normalisierten Barcodes eines Artikels als frische Liste zurück."""
+        return _normalize_barcodes(item.get("barcodes"), item.get("barcode"), strict=False)
+
+    @staticmethod
+    def item_has_barcode(item: dict[str, Any], code: str) -> bool:
+        """Prüft, ob ein Barcode dem Artikel zugeordnet ist."""
+        try:
+            norm = normalize_barcode(code)
+        except ValueError:
+            norm = str(code or "").strip()
+        return bool(norm) and norm in PrepManager.item_barcodes(item)
+
     def _learn(self, item: dict[str, Any]) -> None:
-        if item.get("barcode"):
-            self.products.learn(item["barcode"], item)
+        for code in self.item_barcodes(item):
+            self.products.learn(code, item)
 
     def unit_kind(self, unit: str | None) -> str | None:
         """Erkennt kg, g, l und ml in allen Sprachvarianten (z. B. „л“)."""
@@ -551,7 +784,7 @@ class PrepManager:
 
     def items_with_barcode(self, barcode: str) -> list[dict[str, Any]]:
         return sorted(
-            (i for i in self.items.values() if i.get("barcode") == barcode),
+            (i for i in self.items.values() if self.item_has_barcode(i, barcode)),
             key=lambda i: i["created_at"],
         )
 
@@ -578,17 +811,21 @@ class PrepManager:
             defaults["category"] = DEFAULT_CATEGORY
         return {k: v for k, v in defaults.items() if v is not None}
 
-    def _suggestions(self, product: dict[str, Any] | None) -> list[dict[str, Any]]:
-        """Artikel ohne Barcode, die zum Produkt passen – Einkaufsliste zuerst."""
+    def _suggestions(
+        self, product: dict[str, Any] | None, barcode: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Passende Artikel für den Barcode – Einkaufsliste und Artikel ohne Barcode zuerst."""
         if not product or not product.get("keywords"):
             return []
         today = self.today()
+        groups = self._group_aggregates(today)
         found = [
-            self.decorate_item(item, today)
+            self.decorate_item(item, today, groups)
             for item in self.items.values()
-            if not item.get("barcode") and matches(item["name"], product["keywords"])
+            if (not self.item_has_barcode(item, barcode) if barcode else not self.item_barcodes(item))
+            and matches(item["name"], product["keywords"])
         ]
-        found.sort(key=lambda i: (not i["missing"] > 0, i["name"].lower()))
+        found.sort(key=lambda i: (not i["missing"] > 0, bool(self.item_barcodes(i)), i["name"].lower()))
         return found[:MAX_SUGGESTIONS]
 
     async def async_lookup_barcode(
@@ -601,7 +838,8 @@ class PrepManager:
         """
         lang = language or self.hass.config.language
         today = self.today()
-        items = [self.decorate_item(i, today) for i in self.items_with_barcode(barcode)]
+        groups = self._group_aggregates(today)
+        items = [self.decorate_item(i, today, groups) for i in self.items_with_barcode(barcode)]
         lookup = await self.products.async_lookup(barcode, lang, dt_util.utcnow(), online)
         product = lookup["product"]
         if product and product.get("learned"):
@@ -615,7 +853,7 @@ class PrepManager:
             "offline": lookup["offline"],
             "product": {k: v for k, v in product.items() if k != "keywords"} if product else None,
             "items": items,
-            "suggestions": [] if items else self._suggestions(product),
+            "suggestions": [] if items else self._suggestions(product, barcode),
             "defaults": self.new_item_defaults(barcode, product, lang),
         }
 
@@ -640,6 +878,12 @@ class PrepManager:
         today = self.today()
         now = _now_iso()
 
+        if not expiry_date and item.get("shelf_life_days"):
+            expiry_date = (today + timedelta(days=item["shelf_life_days"])).isoformat()
+        # Gekauft wird heute, ein früheres Ablaufdatum wäre ein Tippfehler
+        if expiry_date and expiry_date < today.isoformat():
+            raise PrepError("expiry_before_purchase")
+
         if product:
             for key, value in (
                 ("kcal_per_unit", kcal_for_unit(product, kind)),
@@ -647,17 +891,16 @@ class PrepManager:
             ):
                 if item.get(key) is None and value is not None:
                     item[key] = value
-        item["barcode"] = barcode
-
-        if not expiry_date and item.get("shelf_life_days"):
-            expiry_date = (today + timedelta(days=item["shelf_life_days"])).isoformat()
-        # Gekauft wird heute, ein früheres Ablaufdatum wäre ein Tippfehler
-        if expiry_date and expiry_date < today.isoformat():
-            raise PrepError("expiry_before_purchase")
+        barcodes = self.item_barcodes(item)
+        if barcode not in barcodes:
+            barcodes.append(barcode)
+        item["barcodes"] = barcodes
+        item["barcode"] = barcodes[0] if barcodes else None
 
         in_stock = item["quantity"] > 0
         if in_stock and expiry_date and item.get("expiry_date") and item["expiry_date"] != expiry_date:
             fields = {k: v for k, v in item.items() if k not in SPLIT_SKIP and k != "list_id"}
+            fields["barcodes"] = list(barcodes)
             target = self._add_item(
                 item["list_id"],
                 {
@@ -933,7 +1176,10 @@ class PrepManager:
                 self.tr("templates.list_description", lang, **params),
             )
 
-        existing = [item for item in self.items.values() if item["list_id"] == lst["id"]]
+        existing = sorted(
+            (item for item in self.items.values() if item["list_id"] == lst["id"]),
+            key=lambda i: (0 if (i.get("target_quantity") or 0) > 0 else 1, i["created_at"], i["id"]),
+        )
         created = updated = 0
         for spec in template["items"]:
             quantity = calculate_quantity(spec, persons, days)
@@ -1064,3 +1310,102 @@ class PrepManager:
         if hidden:
             lines.append(tr("notify.more", count=hidden))
         return title, "\n".join(lines).strip()
+
+    # ------------------------------------------------------ externer todo-sync
+
+    def own_todo_entity_ids(self) -> set[str]:
+        """Eigene To-do-Entitäten dieser Integration (dürfen kein Sync-Ziel sein)."""
+        ids = {"todo.prepassistent_shopping_list"}
+        registry = er.async_get(self.hass)
+        for reg_entry in er.async_entries_for_config_entry(registry, self.entry.entry_id):
+            if reg_entry.domain == "todo" or reg_entry.entity_id.startswith("todo."):
+                ids.add(reg_entry.entity_id)
+        return ids
+
+    async def async_sync_shopping_list(self, entity_id: str | None = None) -> dict[str, Any]:
+        """Überträgt fehlende Artikel als offene Einträge in eine externe To-do-Liste."""
+        target = (entity_id or self.external_todo_entity or "").strip()
+        if not target:
+            raise PrepError("no_external_todo")
+        if not target.startswith("todo."):
+            raise PrepError("invalid_external_todo", entity_id=target)
+        if target in self.own_todo_entity_ids():
+            raise PrepError("external_todo_self")
+
+        async with self._sync_lock:
+            missing = sorted(
+                self.summary()["missing"],
+                key=lambda i: (i["list_name"].lower(), i["name"].lower()),
+            )
+            if not missing:
+                return {"entity_id": target, "added": 0, "skipped": 0, "items": []}
+
+            resp = await self.hass.services.async_call(
+                "todo",
+                "get_items",
+                {"status": ["needs_action"]},
+                target={"entity_id": target},
+                blocking=True,
+                return_response=True,
+            )
+            raw_items = (resp or {}).get(target, {}).get("items", [])
+            existing_keys: set[str] = set()
+            for entry in raw_items:
+                if entry.get("status", "needs_action") != "needs_action":
+                    continue
+                existing_keys |= todo_match_keys(entry.get("summary") or "")
+
+            state = self.hass.states.get(target)
+            supports_desc = bool(
+                state
+                and (
+                    int(state.attributes.get("supported_features") or 0)
+                    & TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
+                )
+            )
+
+            added_items: list[str] = []
+            skipped = 0
+            for item in missing:
+                summary = shopping_summary(item)
+                keys = todo_match_keys(summary) | {normalize_text(item["name"])}
+                if keys & existing_keys:
+                    skipped += 1
+                    continue
+                data: dict[str, Any] = {"item": summary}
+                if supports_desc and (desc := shopping_description(item)):
+                    data["description"] = desc
+                await self.hass.services.async_call(
+                    "todo",
+                    "add_item",
+                    data,
+                    target={"entity_id": target},
+                    blocking=True,
+                )
+                existing_keys |= keys
+                added_items.append(summary)
+
+            return {
+                "entity_id": target,
+                "added": len(added_items),
+                "skipped": skipped,
+                "items": added_items,
+            }
+
+    def _schedule_auto_sync(self) -> None:
+        self._auto_sync_pending = True
+        if self._auto_sync_task is None or self._auto_sync_task.done():
+            self._auto_sync_task = self.hass.async_create_task(self._async_run_auto_sync())
+
+    async def _async_run_auto_sync(self) -> None:
+        while self._auto_sync_pending:
+            self._auto_sync_pending = False
+            if not (self.external_todo_auto_sync and self.external_todo_entity):
+                continue
+            try:
+                await self.async_sync_shopping_list()
+            except Exception as err:  # noqa: BLE001 - lokale Änderungen dürfen nicht scheitern
+                _LOGGER.warning(
+                    "Automatische Einkaufslisten-Synchronisierung fehlgeschlagen: %s", err
+                )
+

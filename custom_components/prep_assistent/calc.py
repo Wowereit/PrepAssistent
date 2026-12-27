@@ -37,6 +37,43 @@ ROUND_MODES = ("up", "nearest", "down")
 INT_FIELDS = ("shelf_life_days", "opened_shelf_life_days")
 NUTRITION_FIELDS = ("kcal_per_unit", "water_per_unit")
 TEMPLATE_SUFFIXES = (".json", ".yaml", ".yml")
+_TODO_QTY_SUFFIX = re.compile(r"\s*\(\d+(?:[.,]\d+)?(?:\s+[^()]+)?\)\s*$")
+
+
+def normalize_text(value: Any) -> str:
+    """Normalisiert Freitext für Vergleiche (klein, getrimmt, Leerzeichen kollabiert)."""
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def batch_group_key(item: dict[str, Any]) -> tuple[str, str, str]:
+    """Gruppenschlüssel für logisch zusammengehörende Chargen eines Artikels."""
+    return (
+        str(item.get("list_id") or ""),
+        normalize_text(item.get("name")),
+        normalize_text(item.get("unit")),
+    )
+
+
+def shopping_summary(item: dict[str, Any]) -> str:
+    """Formatiert einen fehlenden Artikel als To-do-Eintrag."""
+    return f"{item['name']} ({item['missing']:g} {item['unit']})".replace(" )", ")")
+
+
+def shopping_description(item: dict[str, Any]) -> str:
+    """Formatiert Liste und Lagerort als Beschreibung eines To-do-Eintrags."""
+    return " · ".join(part for part in (item["list_name"], item.get("location")) if part)
+
+
+def todo_match_keys(summary: str) -> set[str]:
+    """Liefert normalisierte Schlüssel zum Abgleich offener To-do-Einträge."""
+    norm = normalize_text(summary)
+    if not norm:
+        return set()
+    keys = {norm}
+    base = normalize_text(_TODO_QTY_SUFFIX.sub("", summary))
+    if base:
+        keys.add(base)
+    return keys
 
 
 class TemplateError(ValueError):

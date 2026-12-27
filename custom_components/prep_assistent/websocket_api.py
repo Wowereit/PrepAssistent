@@ -10,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATED
@@ -415,6 +416,38 @@ def ws_barcode_consume(manager: PrepManager, msg: dict[str, Any]) -> Any:
     return manager.scan_consume(msg["barcode"], msg["item_id"], msg["packs"])
 
 
+# ----------------------------------------------------------- einkaufsliste
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "prep_assistent/shopping_list/sync",
+        vol.Optional("entity_id"): cv.entity_id,
+    }
+)
+@websocket_api.async_response
+async def ws_shopping_list_sync(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    manager: PrepManager | None = hass.data.get(DOMAIN)
+    if manager is None:
+        _send_not_loaded(connection, msg["id"])
+        return
+    try:
+        result = await manager.async_sync_shopping_list(msg.get("entity_id"))
+    except PrepError as err:
+        connection.send_error(
+            msg["id"],
+            "invalid",
+            manager.error_text(err),
+            translation_key=err.key,
+            translation_domain=DOMAIN,
+            translation_placeholders={k: str(v) for k, v in err.params.items()},
+        )
+        return
+    connection.send_result(msg["id"], result)
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (
@@ -443,5 +476,6 @@ def async_register(hass: HomeAssistant) -> None:
         ws_barcode_lookup,
         ws_barcode_add,
         ws_barcode_consume,
+        ws_shopping_list_sync,
     ):
         websocket_api.async_register_command(hass, command)

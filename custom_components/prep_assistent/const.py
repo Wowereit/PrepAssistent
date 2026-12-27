@@ -21,6 +21,8 @@ CONF_NOTIFY_SERVICE = "notify_service"
 CONF_HOUSEHOLD_PERSONS = "household_persons"
 CONF_KCAL_PER_DAY = "kcal_per_day"
 CONF_WATER_PER_DAY = "water_per_day"
+CONF_EXTERNAL_TODO_ENTITY = "external_todo_entity"
+CONF_EXTERNAL_TODO_AUTO_SYNC = "external_todo_auto_sync"
 
 DEFAULT_WARNING_DAYS = 30
 DEFAULT_NOTIFY_TIME = "08:00:00"
@@ -28,6 +30,7 @@ DEFAULT_PERSISTENT_NOTIFICATION = True
 DEFAULT_HOUSEHOLD_PERSONS = 2
 DEFAULT_KCAL_PER_DAY = 2200  # Rechengrundlage des BBK
 DEFAULT_WATER_PER_DAY = 2.0  # Liter pro Person und Tag (BBK)
+DEFAULT_EXTERNAL_TODO_AUTO_SYNC = False
 
 # Frontend
 PANEL_URL_PATH = "prep-assistent"

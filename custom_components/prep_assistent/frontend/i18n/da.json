@@ -87,7 +87,10 @@
     "bulk_location": "Opbevaringssted",
     "bulk_delete": "Slet",
     "open": "Markér én enhed som åbnet",
-    "opened_since": "åbnet {date}"
+    "opened_since": "åbnet {date}",
+    "total_qty": "I alt: {quantity}",
+    "sync_external": "Synkroniser til ekstern liste",
+    "sync_external_target": "Ekstern liste: {target}"
   },
   "templates": {
     "title": "Skabeloner",
@@ -173,7 +176,9 @@
     "opened": "»{name}« markeret som åbnet",
     "bought": { "one": "{count} vare registreret som købt", "other": "{count} varer registreret som købt" },
     "items_deleted": { "one": "{count} vare slettet", "other": "{count} varer slettet" },
-    "bulk_done": { "one": "{count} vare ændret", "other": "{count} varer ændret" }
+    "bulk_done": { "one": "{count} vare ændret", "other": "{count} varer ændret" },
+    "synced": { "one": "{count} vare tilføjet til {target}", "other": "{count} varer tilføjet til {target}" },
+    "synced_none": "Alle manglende varer er allerede på {target}"
   },
   "unit": {
     "pcs": "stk.",
@@ -219,7 +224,10 @@
     "no_stock": "Ingen beholdning fundet for »{name}«",
     "not_in_stock": "Varen er ikke på lager",
     "category_protected": "Kategorien »Andet« kan ikke slettes",
-    "location_exists": "Opbevaringsstedet »{location}« findes allerede"
+    "location_exists": "Opbevaringsstedet »{location}« findes allerede",
+    "no_external_todo": "Ingen ekstern to-do-liste er konfigureret",
+    "external_todo_self": "Kan ikke synkronisere PrepAssistent med sin egen indkøbsliste",
+    "invalid_external_todo": "Ugyldig to-do-entitet: {entity_id}"
   },
   "notify": {
     "title": "PrepAssistent: {summary}",
@@ -293,6 +301,9 @@
     "new_batch": "Nyt parti af “{name}” oprettet ({amount} {unit})",
     "consumed": "{amount} {unit} “{name}” taget ud",
     "barcode": "Stregkode",
+    "barcodes": "Stregkoder",
+    "add_barcode": "Tilføj stregkode",
+    "remove_barcode": "Fjern stregkode",
     "scan_field": "Scan stregkode",
     "unknown_name": "Ukendt produkt {code}",
     "source": {

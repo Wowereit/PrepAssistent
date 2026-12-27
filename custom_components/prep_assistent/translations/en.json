@@ -11,7 +11,9 @@
           "notify_service": "Push notify service (optional)",
           "household_persons": "People in household",
           "kcal_per_day": "Energy need per person and day",
-          "water_per_day": "Drinking water per person and day"
+          "water_per_day": "Drinking water per person and day",
+          "external_todo_entity": "External shopping list (optional)",
+          "external_todo_auto_sync": "Auto-sync shopping list"
         },
         "data_description": {
           "warning_days": "How many days before expiry an item counts as expiring soon.",
@@ -20,7 +22,9 @@
           "notify_service": "e.g. notify.mobile_app_my_phone – leave empty to disable push.",
           "household_persons": "Basis for the supply range.",
           "kcal_per_day": "German BBK basis: 2200 kcal.",
-          "water_per_day": "German BBK recommendation: 2 litres (0.5 l of it for cooking)."
+          "water_per_day": "German BBK recommendation: 2 litres (0.5 l of it for cooking).",
+          "external_todo_entity": "Optional Home Assistant to-do list to copy missing items into (e.g. todo.shopping_list).",
+          "external_todo_auto_sync": "Automatically add missing items to the external to-do list whenever supplies change."
         }
       }
     },
@@ -39,7 +43,9 @@
           "notify_service": "Push notify service (optional)",
           "household_persons": "People in household",
           "kcal_per_day": "Energy need per person and day",
-          "water_per_day": "Drinking water per person and day"
+          "water_per_day": "Drinking water per person and day",
+          "external_todo_entity": "External shopping list (optional)",
+          "external_todo_auto_sync": "Auto-sync shopping list"
         },
         "data_description": {
           "warning_days": "How many days before expiry an item counts as expiring soon.",
@@ -48,7 +54,9 @@
           "notify_service": "e.g. notify.mobile_app_my_phone – leave empty to disable push.",
           "household_persons": "Basis for the supply range.",
           "kcal_per_day": "German BBK basis: 2200 kcal.",
-          "water_per_day": "German BBK recommendation: 2 litres (0.5 l of it for cooking)."
+          "water_per_day": "German BBK recommendation: 2 litres (0.5 l of it for cooking).",
+          "external_todo_entity": "Optional Home Assistant to-do list to copy missing items into (e.g. todo.shopping_list).",
+          "external_todo_auto_sync": "Automatically add missing items to the external to-do list whenever supplies change."
         }
       }
     }
@@ -138,6 +146,10 @@
         "barcode": {
           "name": "Barcode",
           "description": "Optional EAN/UPC barcode of the product."
+        },
+        "barcodes": {
+          "name": "Barcodes",
+          "description": "Optional list of EAN/UPC barcodes of the product."
         }
       }
     },
@@ -218,6 +230,16 @@
     "reload_templates": {
       "name": "Reload templates",
       "description": "Reloads all template files."
+    },
+    "sync_shopping_list": {
+      "name": "Sync shopping list",
+      "description": "Copies missing items into the configured (or specified) external to-do list without creating duplicates.",
+      "fields": {
+        "entity_id": {
+          "name": "To-do entity",
+          "description": "Optional external todo.* entity. Defaults to the entity configured in options."
+        }
+      }
     }
   },
   "selector": {

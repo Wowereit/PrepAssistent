@@ -24,6 +24,7 @@ class PrepAssistentPanel extends HTMLElement {
     this._listId = "";
     this._filter = { ...EMPTY_FILTER };
     this._selecting = false;
+    this._syncingTodo = false;
     this._selected = new Set();
     this._rangePersons = null;
     this._tpl = { id: null, persons: 2, days: 10, mode: "new", listId: "", listName: "", preview: null };
@@ -207,7 +208,10 @@ class PrepAssistentPanel extends HTMLElement {
       if (f.status === "missing" && !(item.missing > 0)) return false;
       if (f.status && f.status !== "missing" && item.status !== f.status) return false;
       if (f.location === NO_LOCATION ? item.location : f.location && item.location?.toLowerCase() !== f.location.toLowerCase()) return false;
-      if (text && !`${item.name} ${item.location} ${item.notes} ${item.barcode || ""}`.toLowerCase().includes(text)) return false;
+      if (text) {
+        const barcodes = Array.isArray(item.barcodes) ? item.barcodes.join(" ") : (item.barcode || "");
+        if (!`${item.name} ${item.location} ${item.notes} ${barcodes}`.toLowerCase().includes(text)) return false;
+      }
       return true;
     });
   }
@@ -239,7 +243,14 @@ class PrepAssistentPanel extends HTMLElement {
     root.addEventListener("change", (ev) => this._onInput(ev));
     root.addEventListener("submit", (ev) => this._onSubmit(ev));
     root.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && this._dialog) this._closeDialog();
+      if (ev.key === "Escape" && this._dialog) {
+        this._closeDialog();
+      } else if (ev.key === "Enter" && ev.target?.id === "barcode-input" && this._dialog?.kind === "item") {
+        ev.preventDefault();
+        if (ev.isComposing || ev.keyCode === 229) return;
+        this._addDialogBarcode(ev.target.value);
+        ev.target.value = "";
+      }
     });
   }
 
@@ -320,10 +331,10 @@ class PrepAssistentPanel extends HTMLElement {
     const listCards = this._data.lists
       .map((list) => {
         const li = items.filter((i) => i.list_id === list.id);
-        const targeted = li.filter((i) => i.target_quantity > 0);
+        const targeted = li.filter((i) => i.is_primary_batch && i.group_target_quantity > 0);
         const coverage = targeted.length
           ? Math.round(
-              (targeted.reduce((sum, i) => sum + Math.min(i.quantity / i.target_quantity, 1), 0) /
+              (targeted.reduce((sum, i) => sum + Math.min(i.group_quantity / i.group_target_quantity, 1), 0) /
                 targeted.length) *
                 100,
             )
@@ -502,9 +513,14 @@ class PrepAssistentPanel extends HTMLElement {
     // Auswahl auf sichtbare Artikel beschränken, damit keine versteckten Artikel mitgeändert werden
     const visible = new Set(items.map((i) => i.id));
     for (const id of this._selected) if (!visible.has(id)) this._selected.delete(id);
+    const showSync = Boolean(
+      this._data.settings.external_todo_entity &&
+        (this._filter.shopping || this._filter.status === "missing"),
+    );
+    const syncBar = showSync ? this._renderSyncBar(items) : "";
     const bulkBar = this._selecting ? this._renderBulkBar(items) : "";
     if (!items.length) {
-      container.innerHTML = `${bulkBar}<div class="card empty small"><ha-icon icon="mdi:magnify"></ha-icon>${esc(this._t("stock.no_items"))}</div>`;
+      container.innerHTML = `${syncBar}${bulkBar}<div class="card empty small"><ha-icon icon="mdi:magnify"></ha-icon>${esc(this._t("stock.no_items"))}</div>`;
       return;
     }
     const groups = this._data.categories
@@ -514,7 +530,7 @@ class PrepAssistentPanel extends HTMLElement {
     if (orphan.length) groups.push({ cat: this._category("sonstiges"), items: orphan });
 
     const sortKey = (i) => (i.days_left === null ? 1e9 : i.days_left);
-    container.innerHTML = bulkBar + groups
+    container.innerHTML = syncBar + bulkBar + groups
       .map(
         ({ cat, items: gi }) => `
         <section class="card group">
@@ -526,6 +542,47 @@ class PrepAssistentPanel extends HTMLElement {
         </section>`,
       )
       .join("");
+  }
+
+  _todoTargetName(entity) {
+    return this._hass?.states?.[entity]?.attributes?.friendly_name || entity;
+  }
+
+  _renderSyncBar(items) {
+    const t = (key, params) => esc(this._t(key, params));
+    const entity = this._data.settings.external_todo_entity;
+    const target = this._todoTargetName(entity);
+    const disabled = this._syncingTodo || !items.length ? "disabled" : "";
+    return `
+      <div class="card sync-bar">
+        <ha-icon icon="mdi:cloud-sync-outline"></ha-icon>
+        <span class="grow sub">${t("stock.sync_external_target", { target })}</span>
+        <button type="button" data-action="sync-todo" ${disabled}>
+          <ha-icon icon="mdi:sync"></ha-icon>${t("stock.sync_external")}
+        </button>
+      </div>`;
+  }
+
+  async _syncExternalTodo() {
+    if (this._syncingTodo) return;
+    const entity = this._data?.settings?.external_todo_entity;
+    if (!entity) return;
+    this._syncingTodo = true;
+    this._renderItemTable();
+    try {
+      const res = await this._ws({ type: "prep_assistent/shopping_list/sync" });
+      const target = this._todoTargetName(res.entity_id || entity);
+      this._toast(
+        res.added > 0
+          ? this._t("toast.synced", { count: res.added, target })
+          : this._t("toast.synced_none", { target }),
+      );
+    } catch {
+      // Fehlermeldung wurde bereits von _ws angezeigt
+    } finally {
+      this._syncingTodo = false;
+      this._renderItemTable();
+    }
   }
 
   _renderBulkBar(items) {
@@ -549,7 +606,11 @@ class PrepAssistentPanel extends HTMLElement {
   _renderItemRow(i) {
     const t = (key, params) => esc(this._t(key, params));
     const sub = [!this._listId ? i.list_name : "", i.location, i.notes].filter(Boolean).map(esc).join(" · ");
-    const target = i.target_quantity ? ` / ${this._fmtNum(i.target_quantity)}` : "";
+    const multiBatch = i.batch_count > 1;
+    const target = !multiBatch && i.target_quantity ? ` / ${this._fmtNum(i.target_quantity)}` : "";
+    const total = multiBatch
+      ? `<div class="sub">${t("stock.total_qty", { quantity: `${this._fmtNum(i.group_quantity)}${i.group_target_quantity ? ` / ${this._fmtNum(i.group_target_quantity)}` : ""} ${i.unit}` })}</div>`
+      : "";
     const missing =
       i.missing > 0
         ? `<div class="sub warn-text">${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })}</div>`
@@ -563,7 +624,7 @@ class PrepAssistentPanel extends HTMLElement {
         </div>
         <div class="item-qty">
           <button class="icon-btn small" data-action="dec" data-id="${i.id}" title="−1"><ha-icon icon="mdi:minus"></ha-icon></button>
-          <div class="qty-text"><b>${this._fmtNum(i.quantity)}</b>${target} ${esc(i.unit)}${missing}</div>
+          <div class="qty-text"><b>${this._fmtNum(i.quantity)}</b>${target} ${esc(i.unit)}${total}${missing}</div>
           <button class="icon-btn small" data-action="inc" data-id="${i.id}" title="+1"><ha-icon icon="mdi:plus"></ha-icon></button>
         </div>
         <div class="item-date"><span class="label">${t("stock.purchased")}</span>${this._fmtDate(i.purchase_date)}</div>
@@ -852,7 +913,9 @@ class PrepAssistentPanel extends HTMLElement {
     const listId = item?.list_id || this._listId || this._data.lists[0]?.id;
     const v = { ...(item || {}) };
     if (mode === "buy") {
-      v.quantity = Math.max(item.target_quantity ?? 0, item.quantity);
+      v.quantity = item.status === "expired"
+        ? (item.missing > 0 ? item.missing : Math.max(item.target_quantity ?? 0, item.quantity))
+        : Math.round((item.quantity + (item.missing || 0)) * 1000) / 1000;
       v.purchase_date = today;
       v.opened_date = "";
       if (item.shelf_life_days) v.expiry_date = addDays(today, item.shelf_life_days);
@@ -870,9 +933,10 @@ class PrepAssistentPanel extends HTMLElement {
       if (prefill) Object.assign(v, prefill);
     }
     const titles = { create: "dialog.add_item", edit: "dialog.edit_item", buy: "dialog.buy_item", duplicate: "dialog.duplicate_item" };
-    this._dialog = { kind: "item", mode, itemId: mode === "edit" || mode === "buy" ? item.id : null };
-    const extras = ["shelf_life_days", "opened_date", "opened_shelf_life_days", "kcal_per_unit", "water_per_unit", "barcode"];
-    const openExtras = (mode === "edit" || prefill) && extras.some((k) => v[k] !== null && v[k] !== undefined && v[k] !== "");
+    const barcodes = Array.isArray(v.barcodes) ? [...v.barcodes] : (v.barcode ? [v.barcode] : []);
+    this._dialog = { kind: "item", mode, itemId: mode === "edit" || mode === "buy" ? item.id : null, barcodes };
+    const extras = ["shelf_life_days", "opened_date", "opened_shelf_life_days", "kcal_per_unit", "water_per_unit"];
+    const openExtras = (mode === "edit" || prefill) && (barcodes.length > 0 || extras.some((k) => v[k] !== null && v[k] !== undefined && v[k] !== ""));
     this._showDialog(
       this._t(titles[mode]),
       `
@@ -892,10 +956,15 @@ class PrepAssistentPanel extends HTMLElement {
           <label>${t("dialog.shelf_life_days")}<input name="shelf_life_days" type="number" min="0" step="1" value="${v.shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.opened_shelf_life_days")}<input name="opened_shelf_life_days" type="number" min="0" step="1" value="${v.opened_shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.opened_date")}<input name="opened_date" type="date" value="${esc(v.opened_date)}"></label>
-          <label>${t("scan.barcode")}
-            <div class="icon-input"><input name="barcode" maxlength="64" autocomplete="off" value="${esc(v.barcode)}" placeholder="${t("dialog.optional")}">
-            <button type="button" class="icon-btn" data-action="scan-field" title="${t("scan.scan_field")}"><ha-icon icon="mdi:barcode-scan"></ha-icon></button></div>
-          </label>
+          <div class="span2 barcode-field">
+            <label for="barcode-input">${t("scan.barcodes")}</label>
+            <div class="barcode-chips" id="dialog-barcodes">${this._renderBarcodeChips()}</div>
+            <div class="icon-input">
+              <input id="barcode-input" name="barcode_input" type="text" maxlength="64" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="${t("dialog.optional")}">
+              <button type="button" class="icon-btn" data-action="add-barcode" title="${t("scan.add_barcode")}" aria-label="${t("scan.add_barcode")}"><ha-icon icon="mdi:plus"></ha-icon></button>
+              <button type="button" class="icon-btn" data-action="scan-field" title="${t("scan.scan_field")}" aria-label="${t("scan.scan_field")}"><ha-icon icon="mdi:barcode-scan"></ha-icon></button>
+            </div>
+          </div>
           <label>${t("dialog.kcal_per_unit")}<input name="kcal_per_unit" type="number" min="0" step="any" value="${v.kcal_per_unit ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.water_per_unit")}<input name="water_per_unit" type="number" min="0" step="any" value="${v.water_per_unit ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <div class="span2 sub">${t("dialog.range_help")}</div>
@@ -904,6 +973,27 @@ class PrepAssistentPanel extends HTMLElement {
       <datalist id="units">${DIALOG_UNITS.map((u) => `<option value="${t(`unit.${u}`)}">`).join("")}</datalist>
       <datalist id="locations">${this._data.locations.map((l) => `<option value="${esc(l)}">`).join("")}</datalist>`,
     );
+  }
+
+  _renderBarcodeChips() {
+    const codes = this._dialog?.barcodes || [];
+    if (!codes.length) return "";
+    const removeLabel = esc(this._t("scan.remove_barcode"));
+    return codes
+      .map(
+        (code) =>
+          `<span class="barcode-chip"><code>${esc(code)}</code><button type="button" class="chip-remove" data-action="remove-barcode" data-id="${esc(code)}" title="${removeLabel}" aria-label="${removeLabel}"><ha-icon icon="mdi:close"></ha-icon></button></span>`,
+      )
+      .join("");
+  }
+
+  _addDialogBarcode(raw) {
+    if (!this._dialog || this._dialog.kind !== "item") return;
+    const code = String(raw || "").replace(/\s+/g, "");
+    if (!code || this._dialog.barcodes.includes(code)) return;
+    this._dialog.barcodes.push(code);
+    const el = this.shadowRoot.getElementById("dialog-barcodes");
+    if (el) el.innerHTML = this._renderBarcodeChips();
   }
 
   _openListDialog(list) {
@@ -983,6 +1073,11 @@ class PrepAssistentPanel extends HTMLElement {
         this._closeDialog();
         return;
       } else {
+        if (data.barcode_input?.trim()) {
+          this._addDialogBarcode(data.barcode_input);
+          const input = this.shadowRoot.getElementById("barcode-input");
+          if (input) input.value = "";
+        }
         const optional = (value) => (value === "" || value === undefined ? null : Number(value));
         const payload = {
           ...data,
@@ -995,8 +1090,10 @@ class PrepAssistentPanel extends HTMLElement {
           opened_shelf_life_days: optional(data.opened_shelf_life_days),
           kcal_per_unit: optional(data.kcal_per_unit),
           water_per_unit: optional(data.water_per_unit),
-          barcode: data.barcode?.replace(/\s+/g, "") || null,
+          barcodes: [...this._dialog.barcodes],
         };
+        delete payload.barcode_input;
+        delete payload.barcode;
         if (d.itemId) {
           await this._hass.callWS({ type: "prep_assistent/item/update", item_id: d.itemId, ...payload });
         } else {
@@ -1092,12 +1189,30 @@ class PrepAssistentPanel extends HTMLElement {
       case "scan":
         this._startScan();
         break;
-      case "scan-field": {
-        const code = await this._scanCode();
-        const input = this.shadowRoot.querySelector("#dialog-form input[name=barcode]");
-        if (code && input) input.value = code;
+      case "add-barcode": {
+        const input = this.shadowRoot.getElementById("barcode-input");
+        if (input) {
+          this._addDialogBarcode(input.value);
+          input.value = "";
+          input.focus();
+        }
         break;
       }
+      case "remove-barcode":
+        if (this._dialog?.kind === "item") {
+          this._dialog.barcodes = this._dialog.barcodes.filter((c) => c !== id);
+          const chipsEl = this.shadowRoot.getElementById("dialog-barcodes");
+          if (chipsEl) chipsEl.innerHTML = this._renderBarcodeChips();
+        }
+        break;
+      case "scan-field": {
+        const code = await this._scanCode();
+        if (code) this._addDialogBarcode(code);
+        break;
+      }
+      case "sync-todo":
+        await this._syncExternalTodo();
+        break;
       case "scan-consume":
         await this._consumeScanned();
         break;
@@ -1536,12 +1651,12 @@ const STYLES = `
   .toggle { display: flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
   .toggle input { width: auto; }
 
-  button.primary, .row-actions button, .tpl-intro > button, .filters > button, .bulk-bar > button, .section-head > button {
+  button.primary, .row-actions button, .tpl-intro > button, .filters > button, .bulk-bar > button, .sync-bar > button, .section-head > button {
     display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
     border: 1px solid var(--divider-color); background: var(--card-background-color, #fff);
   }
   button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
-  button.primary ha-icon, .tpl-intro > button ha-icon, .filters > button ha-icon, .bulk-bar > button ha-icon, .section-head > button ha-icon { --mdc-icon-size: 18px; }
+  button.primary ha-icon, .tpl-intro > button ha-icon, .filters > button ha-icon, .bulk-bar > button ha-icon, .sync-bar > button ha-icon, .section-head > button ha-icon { --mdc-icon-size: 18px; }
   .filters > button.active { border-color: var(--primary-color); color: var(--primary-color); }
   button:disabled { opacity: .45; cursor: default; }
   .bulk-bar > button.danger:not(:disabled):hover { color: var(--pa-error); border-color: var(--pa-error); }
@@ -1578,6 +1693,8 @@ const STYLES = `
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; margin-bottom: 12px;
     position: sticky; top: 0; z-index: 2;
   }
+  .sync-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; margin-bottom: 12px; }
+  .sync-bar > ha-icon { color: var(--primary-color); }
   .item-row.status-expired { border-left-color: var(--pa-error); }
   .item-row.status-expiring { border-left-color: var(--pa-warning); }
   .item-qty { display: flex; align-items: center; gap: 4px; }
@@ -1609,6 +1726,21 @@ const STYLES = `
   .icon-input { display: flex; align-items: center; gap: 8px; }
   .icon-input ha-icon { color: var(--primary-color); }
   .icon-input input { flex: 1; min-width: 0; }
+  .barcode-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--secondary-text-color); }
+  .barcode-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .barcode-chips:empty { display: none; }
+  .barcode-chip {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px;
+    border-radius: 999px; background: var(--secondary-background-color, #eee);
+    border: 1px solid var(--divider-color); color: var(--primary-text-color);
+  }
+  .barcode-chip code { background: none; padding: 0; overflow-wrap: anywhere; }
+  .chip-remove {
+    display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+    border-radius: 50%; border: none; background: none; cursor: pointer; padding: 0; color: var(--secondary-text-color);
+  }
+  .chip-remove:hover { background: var(--divider-color); color: var(--pa-error); }
+  .chip-remove ha-icon { --mdc-icon-size: 14px; }
   .scan-head { display: flex; align-items: center; gap: 12px; }
   .scan-head img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: #fff; flex: none; }
   .scan-head > ha-icon { --mdc-icon-size: 40px; color: var(--secondary-text-color); }

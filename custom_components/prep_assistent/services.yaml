@@ -61,6 +61,12 @@ add_item:
       example: "4006040002017"
       selector:
         text:
+    barcodes:
+      example:
+        - "4006040002017"
+        - "4006040002024"
+      selector:
+        object:
 
 consume_item:
   fields:
@@ -140,3 +146,11 @@ add_barcode:
 check_expiry:
 
 reload_templates:
+
+sync_shopping_list:
+  fields:
+    entity_id:
+      example: "todo.shopping_list"
+      selector:
+        entity:
+          domain: todo

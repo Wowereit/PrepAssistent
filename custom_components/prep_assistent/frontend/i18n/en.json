@@ -87,7 +87,10 @@
     "bulk_location": "Storage location",
     "bulk_delete": "Delete",
     "open": "Mark one unit as opened",
-    "opened_since": "opened {date}"
+    "opened_since": "opened {date}",
+    "total_qty": "Total: {quantity}",
+    "sync_external": "Sync to external list",
+    "sync_external_target": "External list: {target}"
   },
   "templates": {
     "title": "Templates",
@@ -173,7 +176,9 @@
     "opened": "“{name}” marked as opened",
     "bought": { "one": "{count} item recorded as bought", "other": "{count} items recorded as bought" },
     "items_deleted": { "one": "{count} item deleted", "other": "{count} items deleted" },
-    "bulk_done": { "one": "{count} item updated", "other": "{count} items updated" }
+    "bulk_done": { "one": "{count} item updated", "other": "{count} items updated" },
+    "synced": { "one": "{count} item added to {target}", "other": "{count} items added to {target}" },
+    "synced_none": "All missing items are already on {target}"
   },
   "unit": {
     "pcs": "pcs",
@@ -219,7 +224,10 @@
     "no_stock": "No stock found for “{name}”",
     "not_in_stock": "Item is not in stock",
     "category_protected": "The category “Other” cannot be deleted",
-    "location_exists": "Storage location “{location}” already exists"
+    "location_exists": "Storage location “{location}” already exists",
+    "no_external_todo": "No external to-do list is configured",
+    "external_todo_self": "Cannot sync PrepAssistent to its own shopping list",
+    "invalid_external_todo": "Invalid to-do entity: {entity_id}"
   },
   "notify": {
     "title": "PrepAssistent: {summary}",
@@ -293,6 +301,9 @@
     "new_batch": "New batch of “{name}” created ({amount} {unit})",
     "consumed": "{amount} {unit} of “{name}” taken out",
     "barcode": "Barcode",
+    "barcodes": "Barcodes",
+    "add_barcode": "Add barcode",
+    "remove_barcode": "Remove barcode",
     "scan_field": "Scan barcode",
     "unknown_name": "Unknown product {code}",
     "source": {

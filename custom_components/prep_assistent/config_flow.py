@@ -7,10 +7,12 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er, selector
 
 from .const import (
+    CONF_EXTERNAL_TODO_AUTO_SYNC,
+    CONF_EXTERNAL_TODO_ENTITY,
     CONF_HOUSEHOLD_PERSONS,
     CONF_KCAL_PER_DAY,
     CONF_NOTIFY_SERVICE,
@@ -18,6 +20,7 @@ from .const import (
     CONF_PERSISTENT_NOTIFICATION,
     CONF_WARNING_DAYS,
     CONF_WATER_PER_DAY,
+    DEFAULT_EXTERNAL_TODO_AUTO_SYNC,
     DEFAULT_HOUSEHOLD_PERSONS,
     DEFAULT_KCAL_PER_DAY,
     DEFAULT_NOTIFY_TIME,
@@ -37,7 +40,28 @@ def _box(minimum: float, maximum: float, step: float, unit: str | None = None) -
     return selector.NumberSelector(config)
 
 
-def _options_schema(options: dict[str, Any]) -> vol.Schema:
+def _own_todo_entities(hass: HomeAssistant | None, entry_id: str | None = None) -> list[str]:
+    """Ermittelt eigene To-do-Entitäten, damit sie im Flow ausgeschlossen werden."""
+    ids = {"todo.prepassistent_shopping_list"}
+    if hass is not None:
+        registry = er.async_get(hass)
+        for reg_entry in registry.entities.values():
+            if reg_entry.domain != "todo" and not reg_entry.entity_id.startswith("todo."):
+                continue
+            if (entry_id and reg_entry.config_entry_id == entry_id) or reg_entry.platform == DOMAIN:
+                ids.add(reg_entry.entity_id)
+    return sorted(ids)
+
+
+def _options_schema(
+    options: dict[str, Any], exclude_entities: list[str] | None = None
+) -> vol.Schema:
+    external_todo = (options.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip()
+    external_todo_marker = (
+        vol.Optional(CONF_EXTERNAL_TODO_ENTITY, description={"suggested_value": external_todo})
+        if external_todo
+        else vol.Optional(CONF_EXTERNAL_TODO_ENTITY)
+    )
     return vol.Schema(
         {
             vol.Required(
@@ -68,6 +92,16 @@ def _options_schema(options: dict[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_WATER_PER_DAY, default=options.get(CONF_WATER_PER_DAY, DEFAULT_WATER_PER_DAY)
             ): _box(0.5, 10, 0.1, "l"),
+            external_todo_marker: selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain="todo",
+                    exclude_entities=exclude_entities or ["todo.prepassistent_shopping_list"],
+                )
+            ),
+            vol.Optional(
+                CONF_EXTERNAL_TODO_AUTO_SYNC,
+                default=options.get(CONF_EXTERNAL_TODO_AUTO_SYNC, DEFAULT_EXTERNAL_TODO_AUTO_SYNC),
+            ): selector.BooleanSelector(),
         }
     )
 
@@ -79,6 +113,10 @@ def _normalize(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_HOUSEHOLD_PERSONS: int(user_input[CONF_HOUSEHOLD_PERSONS]),
         CONF_KCAL_PER_DAY: int(user_input[CONF_KCAL_PER_DAY]),
         CONF_WATER_PER_DAY: float(user_input[CONF_WATER_PER_DAY]),
+        CONF_EXTERNAL_TODO_ENTITY: (user_input.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip() or None,
+        CONF_EXTERNAL_TODO_AUTO_SYNC: bool(
+            user_input.get(CONF_EXTERNAL_TODO_AUTO_SYNC, DEFAULT_EXTERNAL_TODO_AUTO_SYNC)
+        ),
     }
 
 
@@ -88,7 +126,10 @@ class PrepConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="PrepAssistent", data={}, options=_normalize(user_input))
-        return self.async_show_form(step_id="user", data_schema=_options_schema({}))
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_options_schema({}, exclude_entities=_own_todo_entities(self.hass)),
+        )
 
     @staticmethod
     @callback
@@ -101,5 +142,9 @@ class PrepOptionsFlow(OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(data=_normalize(user_input))
         return self.async_show_form(
-            step_id="init", data_schema=_options_schema(dict(self.config_entry.options))
+            step_id="init",
+            data_schema=_options_schema(
+                dict(self.config_entry.options),
+                exclude_entities=_own_todo_entities(self.hass, self.config_entry.entry_id),
+            ),
         )

@@ -11,7 +11,9 @@
           "notify_service": "Push-notifikationstjeneste (valgfri)",
           "household_persons": "Personer i husstanden",
           "kcal_per_day": "Energibehov pr. person og dag",
-          "water_per_day": "Drikkevand pr. person og dag"
+          "water_per_day": "Drikkevand pr. person og dag",
+          "external_todo_entity": "Ekstern indkøbsliste (valgfri)",
+          "external_todo_auto_sync": "Synkroniser indkøbsliste automatisk"
         },
         "data_description": {
           "warning_days": "Hvor mange dage før udløb en vare regnes som snart udløbet.",
@@ -20,7 +22,9 @@
           "notify_service": "f.eks. notify.mobile_app_min_telefon – lad feltet være tomt for ingen push.",
           "household_persons": "Grundlag for lagerets rækkevidde.",
           "kcal_per_day": "Tyske BBK's beregningsgrundlag: 2200 kcal.",
-          "water_per_day": "Tyske BBK's anbefaling: 2 liter (heraf 0,5 l til madlavning)."
+          "water_per_day": "Tyske BBK's anbefaling: 2 liter (heraf 0,5 l til madlavning).",
+          "external_todo_entity": "Valgfri Home Assistant-to-do-liste, som manglende varer kopieres til (f.eks. todo.shopping_list).",
+          "external_todo_auto_sync": "Tilføj automatisk manglende varer til den eksterne to-do-liste, når lageret ændres."
         }
       }
     },
@@ -39,7 +43,9 @@
           "notify_service": "Push-notifikationstjeneste (valgfri)",
           "household_persons": "Personer i husstanden",
           "kcal_per_day": "Energibehov pr. person og dag",
-          "water_per_day": "Drikkevand pr. person og dag"
+          "water_per_day": "Drikkevand pr. person og dag",
+          "external_todo_entity": "Ekstern indkøbsliste (valgfri)",
+          "external_todo_auto_sync": "Synkroniser indkøbsliste automatisk"
         },
         "data_description": {
           "warning_days": "Hvor mange dage før udløb en vare regnes som snart udløbet.",
@@ -48,7 +54,9 @@
           "notify_service": "f.eks. notify.mobile_app_min_telefon – lad feltet være tomt for ingen push.",
           "household_persons": "Grundlag for lagerets rækkevidde.",
           "kcal_per_day": "Tyske BBK's beregningsgrundlag: 2200 kcal.",
-          "water_per_day": "Tyske BBK's anbefaling: 2 liter (heraf 0,5 l til madlavning)."
+          "water_per_day": "Tyske BBK's anbefaling: 2 liter (heraf 0,5 l til madlavning).",
+          "external_todo_entity": "Valgfri Home Assistant-to-do-liste, som manglende varer kopieres til (f.eks. todo.shopping_list).",
+          "external_todo_auto_sync": "Tilføj automatisk manglende varer til den eksterne to-do-liste, når lageret ændres."
         }
       }
     }
@@ -138,6 +146,10 @@
         "barcode": {
           "name": "Stregkode",
           "description": "Valgfri EAN/UPC-stregkode for produktet."
+        },
+        "barcodes": {
+          "name": "Stregkoder",
+          "description": "Valgfri liste med EAN/UPC-stregkoder for produktet."
         }
       }
     },
@@ -218,6 +230,16 @@
     "reload_templates": {
       "name": "Genindlæs skabeloner",
       "description": "Genindlæser alle skabelonfiler."
+    },
+    "sync_shopping_list": {
+      "name": "Synkroniser indkøbsliste",
+      "description": "Kopierer manglende varer til den konfigurerede (eller angivne) eksterne to-do-liste uden at oprette dubletter.",
+      "fields": {
+        "entity_id": {
+          "name": "To-do-entitet",
+          "description": "Valgfri ekstern todo.*-entitet. Standard: den entitet, der er konfigureret i indstillingerne."
+        }
+      }
     }
   },
   "selector": {

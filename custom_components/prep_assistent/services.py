@@ -14,6 +14,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .manager import PrepError, PrepManager
@@ -25,6 +26,7 @@ SERVICE_APPLY_TEMPLATE = "apply_template"
 SERVICE_CHECK_EXPIRY = "check_expiry"
 SERVICE_RELOAD_TEMPLATES = "reload_templates"
 SERVICE_ADD_BARCODE = "add_barcode"
+SERVICE_SYNC_SHOPPING_LIST = "sync_shopping_list"
 
 # Marker vergleichen nur den Schlüssel, daher "name" vorher entfernen statt überschreiben
 ADD_ITEM_SCHEMA = vol.Schema(
@@ -59,6 +61,7 @@ APPLY_TEMPLATE_SCHEMA = vol.Schema(
         vol.Optional("list"): str,
     }
 )
+SYNC_SHOPPING_LIST_SCHEMA = vol.Schema({vol.Optional("entity_id"): cv.entity_id})
 
 
 def _manager(hass: HomeAssistant) -> PrepManager:
@@ -106,17 +109,17 @@ def async_register(hass: HomeAssistant) -> None:
 
             def wanted(item: dict[str, Any]) -> bool:
                 if code is not None:
-                    return item.get("barcode") == code
+                    return manager.item_has_barcode(item, code)
                 return item["name"].lower() == name.lower()
 
-            # Bei mehreren Chargen zuerst die, die am frühesten abläuft
+            # Bei mehreren Chargen zuerst die, die am frühesten abläuft (inkl. geöffnet)
             candidates = sorted(
                 (
                     i
                     for i in manager.items.values()
                     if wanted(i) and i["quantity"] > 0 and (list_id is None or i["list_id"] == list_id)
                 ),
-                key=lambda i: i["expiry_date"] or "9999-12-31",
+                key=lambda i: manager.effective_expiry(i)[0] or "9999-12-31",
             )
             if not candidates:
                 raise _error(manager, "no_stock", name=name or code)
@@ -164,6 +167,13 @@ def async_register(hass: HomeAssistant) -> None:
             "new_batch": result["new_batch"],
         }
 
+    async def sync_shopping_list(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass)
+        try:
+            return await manager.async_sync_shopping_list(call.data.get("entity_id"))
+        except PrepError as err:
+            raise ServiceValidationError(manager.error_text(err)) from err
+
     async def check_expiry(call: ServiceCall) -> ServiceResponse:
         return await _manager(hass).async_check_expiry()
 
@@ -185,6 +195,13 @@ def async_register(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_ADD_BARCODE, add_barcode, ADD_BARCODE_SCHEMA, SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SYNC_SHOPPING_LIST,
+        sync_shopping_list,
+        SYNC_SHOPPING_LIST_SCHEMA,
+        SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN, SERVICE_CHECK_EXPIRY, check_expiry, vol.Schema({}), SupportsResponse.OPTIONAL

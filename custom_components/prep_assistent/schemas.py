@@ -29,6 +29,24 @@ def barcode(value: Any) -> str:
         raise vol.Invalid("invalid barcode") from err
 
 
+def barcode_list(value: Any) -> list[str]:
+    """Validiert eine Liste von Barcodes und entfernt Duplikate unter Beibehaltung der Reihenfolge."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise vol.Invalid("expected a list of barcodes")
+    result: list[str] = []
+    seen: set[str] = set()
+    for entry in value:
+        if entry in (None, ""):
+            continue
+        code = barcode(entry)
+        if code not in seen:
+            seen.add(code)
+            result.append(code)
+    return result
+
+
 QUANTITY = vol.All(vol.Coerce(float), vol.Range(min=0))
 OPTIONAL_QUANTITY = vol.Any(None, "", QUANTITY)
 OPTIONAL_DAYS = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=0)))
@@ -62,6 +80,7 @@ ITEM_FIELDS: dict[vol.Marker, Any] = {
     vol.Optional("kcal_per_unit"): OPTIONAL_QUANTITY,
     vol.Optional("water_per_unit"): OPTIONAL_QUANTITY,
     vol.Optional("barcode"): OPTIONAL_BARCODE,
+    vol.Optional("barcodes"): barcode_list,
 }
 
 LIST_FIELDS: dict[vol.Marker, Any] = {

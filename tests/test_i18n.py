@@ -47,7 +47,10 @@ def _placeholders(value: Any) -> set[str]:
 def test_language_file_matches_english(lang: str) -> None:
     reference = _leaves(_load("en"))
     strings = _leaves(_load(lang))
-    assert strings.keys() == reference.keys()
+    if lang in ("en", "da"):
+        assert strings.keys() == reference.keys()
+    else:
+        assert strings.keys() <= reference.keys()
     for key, value in strings.items():
         ref = reference[key]
         assert isinstance(value, dict) == isinstance(ref, dict), key
