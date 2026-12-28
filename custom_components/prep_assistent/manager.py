@@ -814,19 +814,32 @@ class PrepManager:
     def _suggestions(
         self, product: dict[str, Any] | None, barcode: str | None = None
     ) -> list[dict[str, Any]]:
-        """Passende Artikel für den Barcode – Einkaufsliste und Artikel ohne Barcode zuerst."""
+        """Passende logische Artikelgruppen – Einkaufsliste und Gruppen ohne Barcode zuerst."""
         if not product or not product.get("keywords"):
             return []
         today = self.today()
         groups = self._group_aggregates(today)
-        found = [
-            self.decorate_item(item, today, groups)
-            for item in self.items.values()
-            if (not self.item_has_barcode(item, barcode) if barcode else not self.item_barcodes(item))
-            and matches(item["name"], product["keywords"])
-        ]
-        found.sort(key=lambda i: (not i["missing"] > 0, bool(self.item_barcodes(i)), i["name"].lower()))
-        return found[:MAX_SUGGESTIONS]
+        by_group: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for item in self.items.values():
+            by_group.setdefault(batch_group_key(item), []).append(item)
+
+        found: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        for key, members in by_group.items():
+            if barcode:
+                if any(self.item_has_barcode(m, barcode) for m in members):
+                    continue
+            elif any(self.item_barcodes(m) for m in members):
+                continue
+            primary = self.items[groups[key]["primary_id"]]
+            if not matches(primary["name"], product["keywords"]):
+                continue
+            decorated = self.decorate_item(primary, today, groups)
+            has_any_barcode = any(self.item_barcodes(m) for m in members)
+            sort_key = (not decorated["missing"] > 0, has_any_barcode, decorated["name"].lower())
+            found.append((sort_key, decorated))
+
+        found.sort(key=lambda entry: entry[0])
+        return [entry[1] for entry in found[:MAX_SUGGESTIONS]]
 
     async def async_lookup_barcode(
         self, barcode: str, language: str | None = None, online: bool = True
@@ -865,12 +878,18 @@ class PrepManager:
         packs: float = 1,
         expiry_date: str | None = None,
     ) -> dict[str, Any]:
-        """Bucht gescannte Packungen auf einen Artikel und verknüpft den Barcode.
+        """Bucht gescannte Packungen auf einen Artikel und verknüpft den Barcode gruppenweit.
 
-        Packungsgrößen werden in kg/g/l/ml des Artikels umgerechnet. Hat der
-        Bestand ein anderes Ablaufdatum, entsteht eine neue Charge, damit beide
-        Daten erhalten bleiben. Fehlende Nährwerte werden aus den Produktdaten ergänzt.
+        Packungsgrößen werden in kg/g/l/ml des Artikels umgerechnet. Der Barcode wird
+        dedupliziert auf alle Chargen derselben logischen Gruppe übertragen.
+        - Leere Platzhalter-Zeile (Menge 0): direkt befüllen.
+        - Gleiches Ablaufdatum in einer offenen, unangebrochenen Charge der Gruppe: Menge erhöhen.
+        - Abweichendes Ablaufdatum: neue Charge mit ``target_quantity = None`` und Gruppen-Barcodes.
         """
+        try:
+            barcode = normalize_barcode(barcode)
+        except ValueError:
+            barcode = str(barcode or "").strip()
         item = self._get_item(item_id)
         product = self.products.product(barcode)
         kind = self.unit_kind(item.get("unit"))
@@ -884,47 +903,104 @@ class PrepManager:
         if expiry_date and expiry_date < today.isoformat():
             raise PrepError("expiry_before_purchase")
 
-        if product:
+        def _backfill_nutrition(entry: dict[str, Any]) -> None:
+            if not product:
+                return
             for key, value in (
                 ("kcal_per_unit", kcal_for_unit(product, kind)),
                 ("water_per_unit", water_for_unit(product, kind)),
             ):
-                if item.get(key) is None and value is not None:
-                    item[key] = value
-        barcodes = self.item_barcodes(item)
-        if barcode not in barcodes:
-            barcodes.append(barcode)
-        item["barcodes"] = barcodes
-        item["barcode"] = barcodes[0] if barcodes else None
+                if entry.get(key) is None and value is not None:
+                    entry[key] = value
 
-        in_stock = item["quantity"] > 0
-        if in_stock and expiry_date and item.get("expiry_date") and item["expiry_date"] != expiry_date:
-            fields = {k: v for k, v in item.items() if k not in SPLIT_SKIP and k != "list_id"}
-            fields["barcodes"] = list(barcodes)
-            target = self._add_item(
-                item["list_id"],
-                {
-                    **fields,
-                    "quantity": amount,
-                    "purchase_date": today.isoformat(),
-                    "expiry_date": expiry_date,
-                    "opened_date": None,
-                },
-            )
-            item["updated_at"] = now
-            new_batch = True
-        else:
-            target = item
-            if not in_stock:
-                # Neuer Bestand: altes Öffnungs- und Ablaufdatum gehören nicht mehr dazu
-                item["opened_date"] = None
-                item["expiry_date"] = expiry_date
-            elif expiry_date:
-                item["expiry_date"] = expiry_date
-            item["quantity"] = round(item["quantity"] + amount, 3)
+        _backfill_nutrition(item)
+
+        group_key = batch_group_key(item)
+        siblings = sorted(
+            (i for i in self.items.values() if batch_group_key(i) == group_key),
+            key=lambda i: (i["created_at"], i["id"]),
+        )
+        for sib in siblings:
+            sib_codes = self.item_barcodes(sib)
+            if barcode and barcode not in sib_codes:
+                sib_codes.append(barcode)
+                sib["barcodes"] = sib_codes
+                sib["barcode"] = sib_codes[0] if sib_codes else None
+                sib["updated_at"] = now
+
+        group_barcodes: list[str] = []
+        seen_codes: set[str] = set()
+        for source in [item, *(s for s in siblings if s["id"] != item["id"])]:
+            for code in self.item_barcodes(source):
+                if code not in seen_codes:
+                    seen_codes.add(code)
+                    group_barcodes.append(code)
+        if barcode and barcode not in seen_codes:
+            group_barcodes.append(barcode)
+
+        candidates = [item, *(s for s in siblings if s["id"] != item["id"])]
+        if item["quantity"] <= 0:
+            item["opened_date"] = None
+            item["expiry_date"] = expiry_date
+            item["quantity"] = round(amount, 3)
             item["purchase_date"] = today.isoformat()
             item["updated_at"] = now
+            target = item
             new_batch = False
+        elif expiry_date is not None:
+            exact = next(
+                (
+                    s
+                    for s in candidates
+                    if s["quantity"] > 0 and not s.get("opened_date") and s.get("expiry_date") == expiry_date
+                ),
+                None,
+            )
+            if exact is not None:
+                _backfill_nutrition(exact)
+                exact["quantity"] = round(exact["quantity"] + amount, 3)
+                exact["purchase_date"] = today.isoformat()
+                exact["updated_at"] = now
+                target = exact
+                new_batch = False
+            elif not item.get("opened_date") and not item.get("expiry_date"):
+                item["expiry_date"] = expiry_date
+                item["quantity"] = round(item["quantity"] + amount, 3)
+                item["purchase_date"] = today.isoformat()
+                item["updated_at"] = now
+                target = item
+                new_batch = False
+            else:
+                fields = {k: v for k, v in item.items() if k not in SPLIT_SKIP and k != "list_id"}
+                fields["barcodes"] = list(group_barcodes)
+                target = self._add_item(
+                    item["list_id"],
+                    {
+                        **fields,
+                        "quantity": round(amount, 3),
+                        "purchase_date": today.isoformat(),
+                        "expiry_date": expiry_date,
+                        "opened_date": None,
+                    },
+                )
+                item["updated_at"] = now
+                new_batch = True
+        else:
+            undated = next(
+                (
+                    s
+                    for s in candidates
+                    if s["quantity"] > 0 and not s.get("opened_date") and not s.get("expiry_date")
+                ),
+                None,
+            )
+            target = undated or item
+            _backfill_nutrition(target)
+            target["quantity"] = round(target["quantity"] + amount, 3)
+            target["purchase_date"] = today.isoformat()
+            target["updated_at"] = now
+            new_batch = False
+
         self._learn(target)
         self._changed()
         return {"item": target, "amount": amount, "unit": target["unit"], "new_batch": new_batch}

@@ -252,6 +252,8 @@ class PrepAssistentPanel extends HTMLElement {
         if (ev.isComposing || ev.keyCode === 229) return;
         this._addDialogBarcode(ev.target.value);
         ev.target.value = "";
+      } else if (ev.key === "Enter" && ev.target?.dataset?.scanSearch !== undefined) {
+        ev.preventDefault();
       }
     });
     // toggle does not bubble, hence capture
@@ -1289,6 +1291,28 @@ class PrepAssistentPanel extends HTMLElement {
       case "scan-consume":
         await this._consumeScanned();
         break;
+      case "scan-select":
+        if (this._dialog?.kind === "scan") {
+          this._dialog.targetId = id;
+          const hidden = this.shadowRoot.querySelector("#dialog-form input[name=target]");
+          if (hidden) hidden.value = id;
+          const list = this.shadowRoot.getElementById("scan-link-list");
+          if (list) list.innerHTML = this._renderScanLinkList();
+          this._updateScanForm();
+        }
+        break;
+      case "scan-quick-add": {
+        const form = this.shadowRoot.getElementById("dialog-form");
+        if (!form) break;
+        const packsInput = form.elements.packs;
+        if (!packsInput.checkValidity()) {
+          this.shadowRoot.getElementById("form-error").textContent = this._t("dialog.check_required");
+          packsInput.reportValidity();
+          break;
+        }
+        await this._commitScanAdd(id, Number(packsInput.value || 1), form.elements.expiry_date?.value || "", false);
+        break;
+      }
       case "open-item": {
         const opened = await this._ws({ type: "prep_assistent/item/open", item_id: id }).catch(() => null);
         if (opened) this._toast(this._t("toast.opened", { name: opened.name }));
@@ -1392,6 +1416,16 @@ class PrepAssistentPanel extends HTMLElement {
       this._updateScanForm();
       return;
     }
+    if (el.dataset?.scanSearch !== undefined && this._dialog?.kind === "scan") {
+      this._dialog.search = el.value;
+      const list = this.shadowRoot.getElementById("scan-link-list");
+      if (list) list.innerHTML = this._renderScanLinkList();
+      return;
+    }
+    if (el.dataset?.scanExpiry !== undefined && this._dialog?.kind === "scan") {
+      this._dialog.expiryTouched = Boolean(el.value);
+      return;
+    }
     if (el.dataset && "iconPreview" in el.dataset) {
       this.shadowRoot.getElementById("icon-preview")?.setAttribute("icon", el.value.trim() || "mdi:tag");
       return;
@@ -1464,6 +1498,55 @@ class PrepAssistentPanel extends HTMLElement {
     this._openScanDialog(res);
   }
 
+  _logicalItems() {
+    const seen = new Set();
+    const out = [];
+    for (const i of this._data.items) {
+      if (!i.is_primary_batch) continue;
+      if (seen.has(i.id)) continue;
+      seen.add(i.id);
+      out.push(i);
+    }
+    return out.sort(
+      (a, b) =>
+        (b.missing > 0) - (a.missing > 0) ||
+        (this._listId ? (b.list_id === this._listId) - (a.list_id === this._listId) : 0) ||
+        a.name.localeCompare(b.name, this._locale),
+    );
+  }
+
+  _renderScanLinkList() {
+    const t = (key, params) => esc(this._t(key, params));
+    const q = (this._dialog?.search || "").trim().toLowerCase();
+    const items = this._logicalItems().filter(
+      (i) => !q || `${i.name} ${i.list_name} ${i.location || ""} ${i.notes || ""} ${i.unit || ""}`.toLowerCase().includes(q),
+    );
+    const selectedId = this._dialog?.targetId ?? NEW_ITEM;
+    const rows = items.map((i) => {
+      const qty = i.batch_count > 1 ? i.group_quantity : i.quantity;
+      const target = i.batch_count > 1 ? i.group_target_quantity : i.target_quantity;
+      const qtyText = `${this._fmtNum(qty)}${target ? ` / ${this._fmtNum(target)}` : ""} ${esc(i.unit)}`;
+      const missingText = i.missing > 0 ? ` · <span class="warn-text">${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })}</span>` : "";
+      const listText = i.list_name ? ` · ${esc(i.list_name)}` : "";
+      return `
+        <button type="button" class="scan-link-row ${selectedId === i.id ? "active" : ""}" data-action="scan-select" data-id="${i.id}">
+          <div class="grow">
+            <div class="title">${esc(i.name)}</div>
+            <div class="sub">${qtyText}${missingText}${listText}</div>
+          </div>
+          ${selectedId === i.id ? `<ha-icon icon="mdi:check"></ha-icon>` : ""}
+        </button>`;
+    });
+    const empty = !items.length && q ? `<div class="scan-link-empty sub">${t("scan.link_none")}</div>` : "";
+    const newRow = `
+      <button type="button" class="scan-link-row new ${selectedId === NEW_ITEM ? "active" : ""}" data-action="scan-select" data-id="${NEW_ITEM}">
+        <ha-icon icon="mdi:plus-circle-outline"></ha-icon>
+        <div class="grow"><div class="title">${t("scan.create_new")}</div></div>
+        ${selectedId === NEW_ITEM ? `<ha-icon icon="mdi:check"></ha-icon>` : ""}
+      </button>`;
+    return empty + rows.join("") + newRow;
+  }
+
   _openScanDialog(res) {
     const t = (key, params) => esc(this._t(key, params));
     const p = res.product;
@@ -1472,18 +1555,8 @@ class PrepAssistentPanel extends HTMLElement {
     const source = res.source ? t(`scan.source.${res.source}`) : "";
     let note = "";
     if (!res.found) note = res.offline ? t("scan.offline") : t("scan.unknown");
-    const option = (i) =>
-      `<option value="${i.id}">${esc(i.name)} – ${this._fmtNum(i.quantity)} ${esc(i.unit)}${i.missing > 0 ? ` (${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })})` : ""} · ${esc(i.list_name)}${i.effective_expiry ? ` · ${this._fmtDate(i.effective_expiry)}` : ""}</option>`;
-    const groups = [
-      res.items.length ? `<optgroup label="${t("scan.group_stock")}">${res.items.map(option).join("")}</optgroup>` : "",
-      res.suggestions.length ? `<optgroup label="${t("scan.group_suggestions")}">${res.suggestions.map(option).join("")}</optgroup>` : "",
-    ].join("");
-    // Vorauswahl: vorhandene Charge, sonst ein Artikel der Einkaufsliste, sonst neu
-    const preselect = res.items[0]?.id || res.suggestions.find((i) => i.missing > 0)?.id || NEW_ITEM;
-    this._dialog = { kind: "scan", lookup: res };
-    this._showDialog(
-      this._t("scan.result_title"),
-      `
+
+    const head = `
       <div class="span2 scan-head">
         ${p?.image_url ? `<img src="${esc(p.image_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<ha-icon icon="mdi:barcode"></ha-icon>`}
         <div class="grow">
@@ -1492,50 +1565,130 @@ class PrepAssistentPanel extends HTMLElement {
           <div class="sub"><code>${esc(res.barcode)}</code>${source ? ` · ${source}` : ""}</div>
         </div>
       </div>
-      ${note ? `<div class="span2 scan-note">${note}</div>` : ""}
-      <label class="span2">${t("scan.target")}
-        <select name="target" data-scan-target>
-          ${groups}
-          <option value="${NEW_ITEM}">${t("scan.new_item")}</option>
-        </select>
-      </label>
+      ${note ? `<div class="span2 scan-note">${note}</div>` : ""}`;
+
+    if (res.items.length > 0) {
+      const option = (i) =>
+        `<option value="${i.id}">${esc(i.name)} – ${this._fmtNum(i.quantity)} ${esc(i.unit)}${i.missing > 0 ? ` (${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })})` : ""} · ${esc(i.list_name)}${i.effective_expiry ? ` · ${this._fmtDate(i.effective_expiry)}` : ""}</option>`;
+      const preselect = res.items[0].id;
+      this._dialog = { kind: "scan", lookup: res, expiryTouched: false };
+      this._showDialog(
+        this._t("scan.result_title"),
+        `
+        ${head}
+        <label class="span2">${t("scan.target")}
+          <select name="target" data-scan-target>
+            <optgroup label="${t("scan.group_stock")}">${res.items.map(option).join("")}</optgroup>
+            <option value="${NEW_ITEM}">${t("scan.new_item")}</option>
+          </select>
+        </label>
+        <label>${t("scan.packs")}<input name="packs" type="number" min="0.001" step="any" required value="1"></label>
+        <label>${t("dialog.expiry_date")}<input name="expiry_date" type="date" data-scan-expiry><span class="sub" id="scan-expiry-hint"></span></label>`,
+        `<button type="button" data-action="scan-consume" id="scan-consume" hidden><ha-icon icon="mdi:minus-circle-outline"></ha-icon>${t("scan.consume")}</button>
+         <button type="submit" data-next="1"><ha-icon icon="mdi:barcode-scan"></ha-icon>${t("scan.save_next")}</button>`,
+      );
+      const select = this.shadowRoot.querySelector("#dialog-form select[name=target]");
+      select.value = preselect;
+      this._updateScanForm(true);
+      return;
+    }
+
+    const logical = this._logicalItems();
+    const preselect = res.suggestions.find((i) => i.missing > 0)?.id || NEW_ITEM;
+    this._dialog = { kind: "scan", lookup: res, targetId: preselect, search: "", expiryTouched: false };
+    const quickHtml = res.suggestions.length
+      ? `
+        <div class="span2 scan-suggestions">
+          <div class="field-label">${t("scan.group_suggestions")}</div>
+          <div class="scan-quick-list">
+            ${res.suggestions
+              .map(
+                (i) =>
+                  `<button type="button" class="scan-quick-btn" data-action="scan-quick-add" data-id="${i.id}"><ha-icon icon="mdi:link-variant-plus"></ha-icon><span>${t("scan.add_to_item", { name: i.name })}</span></button>`,
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+    const pickerHtml = logical.length
+      ? `
+        <div class="span2 scan-link-picker">
+          <label class="field-label" for="scan-link-search">${t("scan.link_existing")}</label>
+          <input id="scan-link-search" type="search" data-scan-search autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="${t("scan.link_search")}">
+          <div class="scan-link-list" id="scan-link-list">${this._renderScanLinkList()}</div>
+        </div>`
+      : "";
+
+    this._showDialog(
+      this._t("scan.result_title"),
+      `
+      ${head}
+      <input type="hidden" name="target" value="${esc(preselect)}">
       <label>${t("scan.packs")}<input name="packs" type="number" min="0.001" step="any" required value="1"></label>
-      <label>${t("dialog.expiry_date")}<input name="expiry_date" type="date"><span class="sub" id="scan-expiry-hint"></span></label>`,
-      `<button type="button" data-action="scan-consume" id="scan-consume" hidden><ha-icon icon="mdi:minus-circle-outline"></ha-icon>${t("scan.consume")}</button>
-       <button type="submit" data-next="1"><ha-icon icon="mdi:barcode-scan"></ha-icon>${t("scan.save_next")}</button>`,
+      <label>${t("dialog.expiry_date")}<input name="expiry_date" type="date" data-scan-expiry><span class="sub" id="scan-expiry-hint"></span></label>
+      ${quickHtml}
+      ${pickerHtml}`,
+      `<button type="submit" data-next="1"><ha-icon icon="mdi:barcode-scan"></ha-icon>${t("scan.save_next")}</button>`,
     );
-    const select = this.shadowRoot.querySelector("#dialog-form select[name=target]");
-    select.value = preselect;
-    this._updateScanForm();
+    this._updateScanForm(true);
   }
 
   _scanTarget() {
-    const id = this.shadowRoot.querySelector("#dialog-form select[name=target]")?.value;
+    const id =
+      this._dialog?.targetId ??
+      this.shadowRoot.querySelector("#dialog-form select[name=target], #dialog-form input[name=target]")?.value;
     return id && id !== NEW_ITEM ? this._data.items.find((i) => i.id === id) || null : null;
   }
 
   /** Ablaufdatum aus der Haltbarkeit vorschlagen, „Entnehmen“ nur bei Bestand zeigen. */
-  _updateScanForm() {
+  _updateScanForm(forceExpiry = false) {
     const form = this.shadowRoot.getElementById("dialog-form");
     const d = this._dialog;
     if (!form || d?.kind !== "scan") return;
     const item = this._scanTarget();
-    const shelf = item ? item.shelf_life_days : d.lookup.defaults.shelf_life_days;
-    form.elements.expiry_date.value = shelf ? addDays(this._data.today, shelf) : "";
-    const hint = item?.quantity > 0 && item.expiry_date ? this._t("scan.expiry_hint", { date: this._fmtDate(item.expiry_date) }) : "";
-    this.shadowRoot.getElementById("scan-expiry-hint").textContent = hint;
-    this.shadowRoot.getElementById("scan-consume").hidden = !(item?.quantity > 0);
+    if (forceExpiry || !d.expiryTouched) {
+      const shelf = item ? item.shelf_life_days : d.lookup.defaults.shelf_life_days;
+      form.elements.expiry_date.value = shelf ? addDays(this._data.today, shelf) : "";
+    }
+    const hintEl = this.shadowRoot.getElementById("scan-expiry-hint");
+    if (hintEl) {
+      let hint = "";
+      if (item) {
+        const hasGroupStock =
+          (item.group_quantity ?? item.quantity) > 0 &&
+          (item.batch_count > 1 ||
+            Boolean(item.expiry_date) ||
+            this._data.items.some(
+              (other) =>
+                other.list_id === item.list_id &&
+                other.name.trim().toLowerCase() === item.name.trim().toLowerCase() &&
+                other.unit.trim().toLowerCase() === item.unit.trim().toLowerCase() &&
+                other.quantity > 0 &&
+                Boolean(other.expiry_date),
+            ));
+        if (hasGroupStock) {
+          hint =
+            d.lookup.items.length === 0 || item.batch_count > 1
+              ? this._t("scan.expiry_hint_group")
+              : item.expiry_date
+                ? this._t("scan.expiry_hint", { date: this._fmtDate(item.expiry_date) })
+                : "";
+        }
+      }
+      hintEl.textContent = hint;
+    }
+    const consumeBtn = this.shadowRoot.getElementById("scan-consume");
+    if (consumeBtn) consumeBtn.hidden = !(item?.quantity > 0);
   }
 
-  async _submitScan(data, scanNext) {
+  async _commitScanAdd(targetId, packs, expiryDate, scanNext) {
     const res = this._dialog.lookup;
-    const packs = Number(data.packs || 1);
-    if (data.target === NEW_ITEM || !data.target) {
+    if (targetId === NEW_ITEM || !targetId) {
       this._closeDialog();
       this._openItemDialog("create", null, {
         ...res.defaults,
         quantity: packs,
-        expiry_date: data.expiry_date || "",
+        expiry_date: expiryDate || "",
       });
       this._dialog.scanNext = scanNext;
       return;
@@ -1545,9 +1698,9 @@ class PrepAssistentPanel extends HTMLElement {
       result = await this._hass.callWS({
         type: "prep_assistent/barcode/add",
         barcode: res.barcode,
-        item_id: data.target,
+        item_id: targetId,
         packs,
-        ...(data.expiry_date ? { expiry_date: data.expiry_date } : {}),
+        ...(expiryDate ? { expiry_date: expiryDate } : {}),
       });
     } catch (err) {
       this.shadowRoot.getElementById("form-error").textContent = this._errText(err);
@@ -1557,6 +1710,10 @@ class PrepAssistentPanel extends HTMLElement {
     const params = { amount: this._fmtNum(result.amount), unit: result.unit, name: result.item.name };
     this._toast(this._t(result.new_batch ? "scan.new_batch" : "scan.added", params));
     if (scanNext) this._startScan();
+  }
+
+  async _submitScan(data, scanNext) {
+    await this._commitScanAdd(data.target, Number(data.packs || 1), data.expiry_date || "", scanNext);
   }
 
   async _consumeScanned() {
@@ -1819,6 +1976,31 @@ const STYLES = `
   .scan-head > ha-icon { --mdc-icon-size: 40px; color: var(--secondary-text-color); }
   .scan-note { font-size: 13px; padding: 8px 12px; border-radius: 8px; border-left: 4px solid var(--pa-info);
     background: color-mix(in srgb, var(--pa-info) 10%, transparent); }
+  .field-label { font-size: 13px; color: var(--secondary-text-color); }
+  .scan-suggestions, .scan-link-picker { display: flex; flex-direction: column; gap: 6px; }
+  .scan-quick-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .scan-quick-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    color: var(--primary-color); font-weight: 500;
+  }
+  .scan-quick-btn ha-icon { --mdc-icon-size: 18px; }
+  .scan-link-list {
+    display: flex; flex-direction: column; max-height: 180px; overflow-y: auto;
+    border: 1px solid var(--divider-color); border-radius: 8px;
+  }
+  .scan-link-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+    border: none; border-bottom: 1px solid var(--divider-color); background: none; cursor: pointer; text-align: left;
+  }
+  .scan-link-row:last-child { border-bottom: none; }
+  .scan-link-row:hover { background: var(--secondary-background-color, rgba(0,0,0,.04)); }
+  .scan-link-row.active {
+    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    color: var(--primary-color);
+  }
+  .scan-link-row ha-icon { --mdc-icon-size: 18px; flex: none; }
+  .scan-link-empty { padding: 8px 10px; border-bottom: 1px solid var(--divider-color); margin-top: 0; }
   .row-actions button[hidden] { display: none; }
   details.more { border-top: 1px solid var(--divider-color); padding-top: 8px; }
   details.more summary { cursor: pointer; font-size: 14px; color: var(--primary-color); margin-bottom: 8px; }

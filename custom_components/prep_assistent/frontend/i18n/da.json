@@ -305,6 +305,12 @@
     "add_barcode": "Tilføj stregkode",
     "remove_barcode": "Fjern stregkode",
     "scan_field": "Scan stregkode",
+    "add_to_item": "Tilføj til »{name}«",
+    "link_existing": "Kobl til eksisterende vare",
+    "link_search": "Søg i eksisterende varer …",
+    "link_none": "Ingen matchende varer",
+    "create_new": "Opret som ny vare",
+    "expiry_hint_group": "Samme udløbsdato lægger til partiet; en anden dato opretter et nyt parti",
     "unknown_name": "Ukendt produkt {code}",
     "source": {
       "stock": "allerede på dit lager",

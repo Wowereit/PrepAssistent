@@ -861,3 +861,180 @@ async def test_auto_sync_triggers_on_stock_changes_without_duplicates(
     await _add(hass, name="Flour", unit="kg", quantity=0, target_quantity=1)
     await hass.async_block_till_done()
     assert [c["item"] for c in add_calls] == ["Rice (2 kg)", "Flour (1 kg)"]
+
+
+# ------------------------------------------- unknown-barcode linking & batches
+
+
+async def test_unknown_barcode_linking_and_smart_expiry_batches(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_ws_client: Any,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Link an unknown barcode (e.g. Wasa Husman) to an existing item group with smart batching."""
+    wasa_code = "7300400481588"
+    other_brand_code = "5701234567892"
+    wasa_product = {
+        "product_name": "Husman",
+        "brands": "Wasa",
+        "quantity": "260 g",
+        "categories_tags": ["en:crispbreads"],
+    }
+    _mock_off(aioclient_mock, wasa_code, wasa_product)
+    _mock_off(aioclient_mock, other_brand_code, None)
+
+    manager = hass.data[DOMAIN]
+    client = await hass_ws_client(hass)
+
+    # 1. Start with an empty template placeholder (qty=0, target=8)
+    placeholder_id = await _add(
+        hass, name="Knækbrød", unit="pack", quantity=0, target_quantity=8
+    )
+
+    # Unknown lookup doesn't match "Husman" -> empty suggestions, still linkable via picker
+    lookup1 = await _ws(
+        client, {"type": "prep_assistent/barcode/lookup", "barcode": wasa_code, "language": "da"}
+    )
+    assert lookup1["items"] == []
+
+    # Link unknown barcode to empty placeholder -> populates in place, keeps target_quantity
+    res1 = await _ws(
+        client,
+        {
+            "type": "prep_assistent/barcode/add",
+            "barcode": wasa_code,
+            "item_id": placeholder_id,
+            "packs": 2,
+            "expiry_date": _iso(180),
+        },
+    )
+    assert res1["new_batch"] is False
+    assert res1["item"]["id"] == placeholder_id
+    p = manager.items[placeholder_id]
+    assert (p["quantity"], p["target_quantity"], p["expiry_date"]) == (2, 8, _iso(180))
+    assert (p["barcodes"], p["barcode"]) == ([wasa_code], wasa_code)
+
+    # 2. Link a SECOND unknown brand barcode with a DIFFERENT expiry date -> creates split batch
+    res2 = await _ws(
+        client,
+        {
+            "type": "prep_assistent/barcode/add",
+            "barcode": other_brand_code,
+            "item_id": placeholder_id,
+            "packs": 3,
+            "expiry_date": _iso(240),
+        },
+    )
+    assert res2["new_batch"] is True
+    split_id = res2["item"]["id"]
+    assert split_id != placeholder_id
+    s = manager.items[split_id]
+    # Split batch must keep target_quantity=None and share the group's barcodes (independent list)
+    assert (s["quantity"], s["target_quantity"], s["expiry_date"]) == (3, None, _iso(240))
+    assert s["barcodes"] == [wasa_code, other_brand_code]
+    assert manager.items[placeholder_id]["barcodes"] == [wasa_code, other_brand_code]
+    assert s["barcodes"] is not manager.items[placeholder_id]["barcodes"]
+
+    # Cross-batch target aggregation: 2 + 3 = 5 in stock, target 8 -> missing 3 (no double-count)
+    data = {i["id"]: i for i in (await _ws(client, {"type": "prep_assistent/data"}))["items"]}
+    assert data[placeholder_id]["group_quantity"] == 5
+    assert data[placeholder_id]["group_target_quantity"] == 8
+    assert data[placeholder_id]["missing"] == 3
+    assert data[split_id]["missing"] == 0
+
+    # 3. Link with MATCHING expiry date of sibling batch (even when targeting placeholder_id!)
+    third_code = "5709876543211"
+    _mock_off(aioclient_mock, third_code, None)
+    res3 = await _ws(
+        client,
+        {
+            "type": "prep_assistent/barcode/add",
+            "barcode": third_code,
+            "item_id": placeholder_id,
+            "packs": 1,
+            "expiry_date": _iso(240),  # matches split_id, NOT placeholder_id
+        },
+    )
+    assert res3["new_batch"] is False
+    assert res3["item"]["id"] == split_id
+    assert manager.items[split_id]["quantity"] == 4
+    assert manager.items[placeholder_id]["quantity"] == 2
+    assert len(manager.items) == 2  # no duplicate batch created
+    # New barcode propagated to ALL sibling batches in the group
+    expected_codes = [wasa_code, other_brand_code, third_code]
+    assert manager.items[placeholder_id]["barcodes"] == expected_codes
+    assert manager.items[split_id]["barcodes"] == expected_codes
+
+    # 4. Subsequent scan/lookup & services immediately resolve the newly linked barcodes
+    lookup_after = await _ws(
+        client, {"type": "prep_assistent/barcode/lookup", "barcode": other_brand_code, "online": False}
+    )
+    assert lookup_after["source"] == "stock"
+    assert {i["id"] for i in lookup_after["items"]} == {placeholder_id, split_id}
+
+    consumed = await hass.services.async_call(
+        DOMAIN,
+        "consume_item",
+        {"barcode": third_code, "amount": 1},
+        blocking=True,
+        return_response=True,
+    )
+    # FEFO: placeholder_id (+180d) consumed before split_id (+240d)
+    assert consumed["item_id"] == placeholder_id
+    assert consumed["quantity"] == 1
+
+
+async def test_suggestions_deduplicate_logical_groups_and_exclude_linked_siblings(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_ws_client: Any,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Suggestions return at most one entry per logical group and skip groups with the barcode."""
+    _mock_off(aioclient_mock, RICE, RICE_PRODUCT)
+    _mock_off(aioclient_mock, RICE_ALT, RICE_PRODUCT)
+    manager = hass.data[DOMAIN]
+    client = await hass_ws_client(hass)
+
+    b1 = await _add(
+        hass,
+        name="Long grain rice",
+        unit="kg",
+        quantity=1,
+        target_quantity=5,
+        expiry_date=_iso(90),
+    )
+    b2 = await _add(
+        hass,
+        name="long  grain rice",
+        unit="KG",
+        quantity=2,
+        expiry_date=_iso(180),
+        barcodes=[RICE_ALT],
+    )
+    assert b1 != b2
+
+    # Different barcode -> only ONE suggestion (primary batch b1) for the two-batch group
+    res = await _ws(
+        client, {"type": "prep_assistent/barcode/lookup", "barcode": RICE, "language": "en"}
+    )
+    assert [i["id"] for i in res["suggestions"]] == [b1]
+
+    # Once RICE is linked on b1, it propagates to b2; lookup hits stock (no suggestions)
+    await _ws(
+        client,
+        {"type": "prep_assistent/barcode/add", "barcode": RICE, "item_id": b1, "packs": 1, "expiry_date": _iso(90)},
+    )
+    assert manager.items[b2]["barcodes"] == [RICE_ALT, RICE]
+
+    res_linked = await _ws(
+        client, {"type": "prep_assistent/barcode/lookup", "barcode": RICE, "online": False}
+    )
+    assert res_linked["source"] == "stock"
+    assert res_linked["suggestions"] == []
+
+    # Direct _suggestions check when only a sibling carries the barcode skips the entire group
+    product = manager.products.product(RICE_ALT)
+    assert manager._suggestions(product, RICE_ALT) == []
+

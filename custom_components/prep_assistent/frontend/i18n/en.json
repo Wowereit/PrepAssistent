@@ -305,6 +305,12 @@
     "add_barcode": "Add barcode",
     "remove_barcode": "Remove barcode",
     "scan_field": "Scan barcode",
+    "add_to_item": "Add to “{name}”",
+    "link_existing": "Link to existing item",
+    "link_search": "Search existing items …",
+    "link_none": "No matching items",
+    "create_new": "Create as new item",
+    "expiry_hint_group": "Matching expiry date adds to that batch; a different date creates a new batch",
     "unknown_name": "Unknown product {code}",
     "source": {
       "stock": "already in your stock",

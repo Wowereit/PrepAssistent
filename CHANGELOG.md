@@ -2,6 +2,17 @@
 
 All notable changes to this personal fork of [`anderlin/PrepAssistent`](https://github.com/anderlin/PrepAssistent) are documented in this file.
 
+## [0.4.2] - 2026-12-28
+
+### Added
+- **Unknown-barcode linking workflow**: When scanning an unlinked barcode, the scan dialog now shows 1-click quick-add buttons for matched suggestions (e.g. `Add to “Knækbrød”`) plus a compact, searchable **Link to existing item** picker deduplicated by logical item group—so different brands (e.g. *Wasa Husman* → *Knækbrød*) can be linked in seconds with quantity and expiry date controls preserved before confirming.
+- **Smart cross-group expiry batch handling**: Linking or scanning a barcode onto an existing item now propagates the barcode (deduplicated) to all sibling batches in the same logical group `(list_id, normalized_name, normalized_unit)`. Empty placeholder rows are populated in place, matching expiry dates increment the existing unopened batch without creating duplicates, and new expiry dates create a split batch with `target_quantity = None` and the group's shared `barcodes` list.
+- **Automated tests**: Added tests in `tests/test_enhancements.py` covering unknown-barcode linking to empty placeholders, matching-expiry batch increments, new-expiry batch splits with `target_quantity = None` and shared `barcodes`, deduplicated suggestions, and subsequent scan/service resolution.
+
+### Changed
+- Deduplicated barcode suggestions in lookup responses so each logical item group appears once and groups already carrying the scanned barcode are excluded.
+- Preserved manually entered expiry dates in the scan dialog when selecting a link target, with clearer group batching hints and EN/DA translations.
+
 ## [0.4.1] - 2026-12-27
 
 ### Added
