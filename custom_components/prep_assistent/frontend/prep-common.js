@@ -44,10 +44,27 @@ export const esc = (value) =>
   );
 
 export const addDays = (iso, days) => {
+  const offset = Number(days);
+  if (!iso || !Number.isFinite(offset)) return "";
   const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setDate(d.getDate() + offset);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
+export const safeHttpsUrl = (value) => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && parsed.origin !== "null" && Boolean(parsed.hostname)
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const normalizeText = (value) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
 export const localeOf = (hass) => hass?.locale?.language || hass?.language || FALLBACK_LANGUAGE;
 

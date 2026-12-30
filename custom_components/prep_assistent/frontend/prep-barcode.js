@@ -115,6 +115,7 @@ const decodeAt = (runs, i, digitsPerSide) => {
   let width = 0;
   for (let k = i; k < i + count; k++) width += runs[k];
   const module = width / modules;
+  if (module <= 0) return null;
   // Ruhezonen links und rechts (großzügig, Bildränder erlaubt)
   const before = runs[i - 1] ?? Infinity;
   const after = runs[i + count] ?? Infinity;

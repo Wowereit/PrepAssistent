@@ -68,35 +68,60 @@ export class BarcodeScanner {
     return this._scanOverlay({ camera: liveCameraAvailable() });
   }
 
+  abort() {
+    if (this._abortExternal) this._abortExternal();
+    if (this._el) this._finish(null);
+  }
+
   // ------------------------------------------------------- Companion App
 
   _scanExternal(ext) {
     return new Promise((resolve) => {
       const previous = ext._commandHandler;
+      let done = false;
       const finish = (result) => {
-        ext._commandHandler = previous;
+        if (done) return;
+        done = true;
+        this._abortExternal = null;
+        if (ext._commandHandler === wrapper) ext._commandHandler = previous;
         resolve(result);
       };
       // Den Handler der App nur für die Dauer des Scans umhüllen, alle anderen Befehle weiterreichen
-      ext.addCommandHandler((msg) => {
+      const wrapper = (msg) => {
         if (msg.command !== "bar_code/scan_result" && msg.command !== "bar_code/aborted") return previous(msg);
-        ext.fireMessage({ id: msg.id, type: "result", success: true, result: null });
+        if (msg.id !== undefined) {
+          try {
+            ext.fireMessage({ id: msg.id, type: "result", success: true, result: null });
+          } catch {
+            // App-Bridge möglicherweise bereits getrennt
+          }
+        }
         if (msg.command === "bar_code/scan_result") {
-          ext.fireMessage({ type: "bar_code/close" });
+          try {
+            ext.fireMessage({ type: "bar_code/close" });
+          } catch {
+            // ignorieren
+          }
           finish({ code: String(msg.payload?.rawValue || "").trim() || null });
         } else {
           finish({ code: null, reason: msg.payload?.reason });
         }
         return true;
-      });
-      ext.fireMessage({
-        type: "bar_code/scan",
-        payload: {
-          title: this._t("scan.title"),
-          description: this._t("scan.description"),
-          alternative_option_label: this._t("scan.alternative"),
-        },
-      });
+      };
+      this._abortExternal = () => finish({ code: null, reason: "aborted" });
+      ext.addCommandHandler(wrapper);
+      try {
+        ext.fireMessage({
+          type: "bar_code/scan",
+          payload: {
+            title: this._t("scan.title"),
+            description: this._t("scan.description"),
+            alternative_option_label: this._t("scan.alternative"),
+          },
+        });
+      } catch {
+        finish({ code: null, reason: "error" });
+      }
     });
   }
 
@@ -112,7 +137,7 @@ export class BarcodeScanner {
       el.className = "pa-scan-overlay";
       el.innerHTML = `
         <style>${STYLES}</style>
-        <div class="pa-scan-box" role="dialog" aria-label="${t("scan.title")}">
+        <div class="pa-scan-box" role="dialog" aria-label="${t("scan.title")}" tabindex="-1">
           <div class="pa-scan-head">
             <h2>${t("scan.title")}</h2>
             <button class="pa-icon" data-scan="close" title="${t("scan.close")}"><ha-icon icon="mdi:close"></ha-icon></button>
@@ -162,8 +187,10 @@ export class BarcodeScanner {
           this._finish(null);
         }
       });
-      if (camera) this._startCamera();
-      else el.querySelector("input[name=code]").focus();
+      if (camera) {
+        el.querySelector(".pa-scan-box")?.focus();
+        this._startCamera();
+      } else el.querySelector("input[name=code]").focus();
     });
   }
 
@@ -189,12 +216,20 @@ export class BarcodeScanner {
     const video = this._el.querySelector("video");
     video.srcObject = this._stream;
     await video.play().catch(() => {});
+    if (!this._el) {
+      this._stopCamera();
+      return;
+    }
     const [track] = this._stream.getVideoTracks();
     this._track = track;
     const caps = track?.getCapabilities?.() || {};
     if (caps.focusMode?.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
     if (caps.torch) this._el.querySelector("[data-scan=torch]").hidden = false;
     this._detector = await nativeDetector();
+    if (!this._el) {
+      this._stopCamera();
+      return;
+    }
     this._status(this._t("scan.description"));
     this._loop(video);
   }
@@ -210,6 +245,7 @@ export class BarcodeScanner {
           // Einzelne fehlgeschlagene Bilder ignorieren
         }
       }
+      if (!this._el) return;
       if (code) {
         // BarcodeDetector ist zuverlässig, der eigene Decoder braucht eine Bestätigung
         this._hits = code === this._lastCode ? this._hits + 1 : 1;
@@ -255,29 +291,39 @@ export class BarcodeScanner {
       this._status(this._t("scan.camera_error", { error: err?.message || String(err) }));
       return;
     }
-    const detector = await nativeDetector();
     let code = null;
-    if (detector) {
-      code = await detector.detect(bitmap).then((r) => r[0]?.rawValue || null).catch(() => null);
-    }
-    for (const maxSide of [1600, 1000, 700]) {
-      if (code) break;
-      for (const rotate of [false, true]) {
-        const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-        const w = Math.round(bitmap.width * scale);
-        const h = Math.round(bitmap.height * scale);
-        const ctx = rotate ? this._canvas(h, w) : this._canvas(w, h);
-        if (rotate) {
-          ctx.translate(h, 0);
-          ctx.rotate(Math.PI / 2);
-        }
-        ctx.drawImage(bitmap, 0, 0, w, h);
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        code = decodeImageData(rotate ? ctx.getImageData(0, 0, h, w) : ctx.getImageData(0, 0, w, h), { rows: 48 });
-        if (code) break;
+    try {
+      if (!this._el) return;
+      const detector = await nativeDetector();
+      if (!this._el) return;
+      if (detector) {
+        code = await detector.detect(bitmap).then((r) => r[0]?.rawValue || null).catch(() => null);
       }
+      for (const maxSide of [1600, 1000, 700]) {
+        if (code || !this._el) break;
+        for (const rotate of [false, true]) {
+          if (!this._el) break;
+          const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+          const w = Math.round(bitmap.width * scale);
+          const h = Math.round(bitmap.height * scale);
+          const ctx = rotate ? this._canvas(h, w) : this._canvas(w, h);
+          if (rotate) {
+            ctx.translate(h, 0);
+            ctx.rotate(Math.PI / 2);
+          }
+          ctx.drawImage(bitmap, 0, 0, w, h);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          code = decodeImageData(rotate ? ctx.getImageData(0, 0, h, w) : ctx.getImageData(0, 0, w, h), { rows: 48 });
+          if (code) break;
+        }
+      }
+    } catch (err) {
+      if (this._el) this._status(this._t("scan.camera_error", { error: err?.message || String(err) }));
+      return;
+    } finally {
+      bitmap.close?.();
     }
-    bitmap.close?.();
+    if (!this._el) return;
     if (code) this._finish(code);
     else this._status(this._t("scan.photo_not_found"));
   }
@@ -291,6 +337,7 @@ export class BarcodeScanner {
 
   _stopCamera() {
     clearTimeout(this._timer);
+    this._timer = null;
     this._stream?.getTracks().forEach((track) => track.stop());
     this._stream = null;
     this._track = null;

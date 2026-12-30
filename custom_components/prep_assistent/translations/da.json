@@ -28,11 +28,19 @@
         }
       }
     },
+    "error": {
+      "external_todo_self": "Kan ikke synkronisere PrepAssistent med sin egen indkøbsliste.",
+      "invalid_external_todo": "Skal være en gyldig todo.*-entitet."
+    },
     "abort": {
       "single_instance_allowed": "PrepAssistent er allerede konfigureret."
     }
   },
   "options": {
+    "error": {
+      "external_todo_self": "Kan ikke synkronisere PrepAssistent med sin egen indkøbsliste.",
+      "invalid_external_todo": "Skal være en gyldig todo.*-entitet."
+    },
     "step": {
       "init": {
         "title": "Indstillinger for PrepAssistent",

@@ -10,7 +10,9 @@ Pluralformen sind Objekte mit CLDR-Kategorien (``one``, ``few``, ``many``,
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+import re
 from typing import Any
 
 I18N_DIR = Path(__file__).parent / "frontend" / "i18n"
@@ -18,6 +20,7 @@ LANGUAGES = ("de", "en", "fr", "es", "it", "ru", "da", "nb", "sv", "hu", "el")
 FALLBACK_LANGUAGE = "en"
 # Norwegisch: HA kennt "nb" und "nn", Browser liefern teils "no"
 LANGUAGE_ALIASES = {"no": "nb", "nn": "nb"}
+_PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
 def resolve_language(language: str | None) -> str:
@@ -34,7 +37,7 @@ def resolve_language(language: str | None) -> str:
 
 def plural_category(language: str, count: float) -> str:
     """CLDR-Pluralkategorie für ganze Zahlen der unterstützten Sprachen."""
-    if count != int(count):
+    if not isinstance(count, (int, float)) or not math.isfinite(count) or count != int(count):
         return "other"
     n = abs(int(count))
     if language == "ru":
@@ -73,9 +76,10 @@ def variants(value: Any) -> set[str]:
 
 
 def _format(text: str, params: dict[str, Any]) -> str:
-    for key, value in params.items():
-        text = text.replace(f"{{{key}}}", str(value))
-    return text
+    return _PLACEHOLDER_RE.sub(
+        lambda m: str(params[m.group(1)]) if m.group(1) in params else m.group(0),
+        text,
+    )
 
 
 class Translator:

@@ -37,7 +37,7 @@ ROUND_MODES = ("up", "nearest", "down")
 INT_FIELDS = ("shelf_life_days", "opened_shelf_life_days")
 NUTRITION_FIELDS = ("kcal_per_unit", "water_per_unit")
 TEMPLATE_SUFFIXES = (".json", ".yaml", ".yml")
-_TODO_QTY_SUFFIX = re.compile(r"\s*\(\d+(?:[.,]\d+)?(?:\s+[^()]+)?\)\s*$")
+_TODO_QTY_SUFFIX = re.compile(r"\s*\(\d+(?:[.,]\d+)?(?:\s+(?:[^()]|\([^()]*\))+)?\)\s*$")
 
 
 def normalize_text(value: Any) -> str:
@@ -54,9 +54,21 @@ def batch_group_key(item: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def shopping_summary(item: dict[str, Any]) -> str:
+def _fmt_qty(value: float) -> str:
+    """Formatiert Mengen ohne wissenschaftliche Notation (z. B. 1000000 statt 1e+06)."""
+    num = float(value)
+    if not math.isfinite(num):
+        return "0"
+    formatted = f"{round(num, 3):.3f}".rstrip("0").rstrip(".")
+    return formatted or "0"
+
+
+def shopping_summary(item: dict[str, Any], *, include_list: bool = False) -> str:
     """Formatiert einen fehlenden Artikel als To-do-Eintrag."""
-    return f"{item['name']} ({item['missing']:g} {item['unit']})".replace(" )", ")")
+    label = item["name"]
+    if include_list and item.get("list_name"):
+        label = f"{label} – {item['list_name']}"
+    return f"{label} ({_fmt_qty(item['missing'])} {item['unit']})".replace(" )", ")")
 
 
 def shopping_description(item: dict[str, Any]) -> str:
@@ -85,9 +97,12 @@ def _number(spec: dict[str, Any], key: str, default: float = 0.0) -> float:
     if value is None:
         return default
     try:
-        return float(value)
+        num = float(value)
     except (TypeError, ValueError) as err:
         raise TemplateError(f"'{key}' must be a number (item '{localize(spec.get('name'), 'en')}')") from err
+    if not math.isfinite(num):
+        raise TemplateError(f"'{key}' must be a finite number (item '{localize(spec.get('name'), 'en')}')")
+    return num
 
 
 def calculate_quantity(spec: dict[str, Any], persons: int, days: int) -> float:
@@ -241,12 +256,26 @@ def parse_template(raw: Any, source: str, fallback_id: str) -> dict[str, Any]:
     if not isinstance(categories, list):
         raise TemplateError("'categories' must be a list")
 
+    def _bounded_int(key: str, default: int, minimum: int, maximum: int) -> int:
+        val = raw.get(key, default)
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise TemplateError(f"'{key}' must be an integer between {minimum} and {maximum}")
+        try:
+            num = float(val)
+        except (TypeError, ValueError) as err:
+            raise TemplateError(f"'{key}' must be an integer between {minimum} and {maximum}") from err
+        if not math.isfinite(num) or num != int(num) or not (minimum <= int(num) <= maximum):
+            raise TemplateError(f"'{key}' must be an integer between {minimum} and {maximum}")
+        return int(num)
+
     return {
         "id": slug(str(raw.get("id") or fallback_id)),
         "name": name,
         "description": _text(raw.get("description")) or "",
-        "default_persons": int(raw.get("default_persons", 2)),
-        "default_days": int(raw.get("default_days", 10)),
+        "default_persons": _bounded_int("default_persons", 2, 1, 100),
+        "default_days": _bounded_int("default_days", 10, 1, 3650),
         "categories": [c for c in categories if isinstance(c, dict) and c.get("id")],
         "items": items,
         "source": source,
@@ -276,7 +305,7 @@ def load_templates(
         if not directory.is_dir():
             continue
         for path in sorted(directory.iterdir()):
-            if path.suffix not in TEMPLATE_SUFFIXES or path.name.startswith("."):
+            if not path.is_file() or path.suffix not in TEMPLATE_SUFFIXES or path.name.startswith("."):
                 continue
             try:
                 template = parse_template(_read_file(path), source, path.stem)

@@ -68,7 +68,7 @@ def _options_schema(
                 CONF_WARNING_DAYS, default=options.get(CONF_WARNING_DAYS, DEFAULT_WARNING_DAYS)
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=1, max=365, step=1, unit_of_measurement="Tage", mode=selector.NumberSelectorMode.BOX
+                    min=1, max=365, step=1, mode=selector.NumberSelectorMode.BOX
                 )
             ),
             vol.Required(
@@ -107,28 +107,51 @@ def _options_schema(
 
 
 def _normalize(user_input: dict[str, Any]) -> dict[str, Any]:
+    raw_todo = (user_input.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip().lower()
     return {
         **user_input,
         CONF_WARNING_DAYS: int(user_input[CONF_WARNING_DAYS]),
+        CONF_NOTIFY_SERVICE: (user_input.get(CONF_NOTIFY_SERVICE) or "").strip(),
         CONF_HOUSEHOLD_PERSONS: int(user_input[CONF_HOUSEHOLD_PERSONS]),
         CONF_KCAL_PER_DAY: int(user_input[CONF_KCAL_PER_DAY]),
         CONF_WATER_PER_DAY: float(user_input[CONF_WATER_PER_DAY]),
-        CONF_EXTERNAL_TODO_ENTITY: (user_input.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip() or None,
+        CONF_EXTERNAL_TODO_ENTITY: raw_todo or None,
         CONF_EXTERNAL_TODO_AUTO_SYNC: bool(
             user_input.get(CONF_EXTERNAL_TODO_AUTO_SYNC, DEFAULT_EXTERNAL_TODO_AUTO_SYNC)
         ),
     }
 
 
+def _validate_options(
+    hass: HomeAssistant | None, user_input: dict[str, Any], entry_id: str | None = None
+) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    raw_todo = (user_input.get(CONF_EXTERNAL_TODO_ENTITY) or "").strip().lower()
+    if raw_todo:
+        if not raw_todo.startswith("todo."):
+            errors[CONF_EXTERNAL_TODO_ENTITY] = "invalid_external_todo"
+        elif raw_todo in _own_todo_entities(hass, entry_id):
+            errors[CONF_EXTERNAL_TODO_ENTITY] = "external_todo_self"
+    return errors
+
+
 class PrepConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="PrepAssistent", data={}, options=_normalize(user_input))
+            errors = _validate_options(self.hass, user_input)
+            if not errors:
+                return self.async_create_entry(
+                    title="PrepAssistent", data={}, options=_normalize(user_input)
+                )
         return self.async_show_form(
             step_id="user",
-            data_schema=_options_schema({}, exclude_entities=_own_todo_entities(self.hass)),
+            data_schema=_options_schema(
+                user_input or {}, exclude_entities=_own_todo_entities(self.hass)
+            ),
+            errors=errors,
         )
 
     @staticmethod
@@ -139,12 +162,16 @@ class PrepConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class PrepOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=_normalize(user_input))
+            errors = _validate_options(self.hass, user_input, self.config_entry.entry_id)
+            if not errors:
+                return self.async_create_entry(data=_normalize(user_input))
         return self.async_show_form(
             step_id="init",
             data_schema=_options_schema(
-                dict(self.config_entry.options),
+                user_input if user_input is not None else dict(self.config_entry.options),
                 exclude_entities=_own_todo_entities(self.hass, self.config_entry.entry_id),
             ),
+            errors=errors,
         )

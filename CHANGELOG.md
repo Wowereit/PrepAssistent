@@ -2,6 +2,24 @@
 
 All notable changes to this personal fork of [`anderlin/PrepAssistent`](https://github.com/anderlin/PrepAssistent) are documented in this file.
 
+## [0.4.3] - 2026-12-30
+
+### Security
+- **Admin gating & HA context forwarding**: Restricted `reload_templates` (WebSocket and service) and non-default `entity_id` overrides on `sync_shopping_list` to Home Assistant admins and system automations (`user_id is None`), while forwarding Home Assistant `Context` to all external `todo.*` service calls. Hidden the Templates **Reload** button for non-admin users in the panel.
+- **Product catalog & URL hardening**: Percent-encoded barcode path segments before querying Open Facts APIs, restricted `image_url` values to `https://`, bounded response sizes (`1 MiB`) and concurrent outbound lookups (`4`), validated JSON object payloads, and prevented caching lower-priority database stubs when a higher-priority database fails.
+- **Input, template & i18n validation**: Rejected non-finite floats (`NaN`/`Infinity`), bounded shelf life (`<= 36500` days), barcode list length (`<= 50`), description length (`<= 500`), and template `default_persons`/`default_days`; normalized `datetime` values in `iso_date`; guarded `plural_category` against non-finite numbers; and switched placeholder formatting to single-pass regex substitution.
+- **Options flow server-side validation**: Rejected self-sync (`todo.prepassistent_shopping_list`) and non-`todo.*` entities in both config and options flows, and added `"websocket_api"` to `manifest.json` dependencies.
+
+### Fixed
+- **External `todo.*` sync reliability**: Validated target existence, availability, and `CREATE_TODO_ITEM` capability upfront; disambiguated duplicate item names across lists/units (`Name – List (missing unit)`); formatted quantities without scientific notation and handled parenthesized units; re-checked live missing status and availability before each `add_item`; wrapped calls in a `15s` timeout; returned partial `failed`/`error` details only on mid-loop failures (preserving the clean 4-key response contract); and debounced auto-sync by `2.0s`.
+- **Storage durability & migration integrity**: Enabled `atomic_writes=True` on the primary inventory store, aborted setup with `ConfigEntryError` when `.storage/prep_assistent.corrupt.*` exists on an empty load, sanitized/quarantined malformed stored records safely, prioritized changed legacy `barcode` values ahead of stale `barcodes[0]` on rollback, and allowed legacy non-standard barcodes during internal batch splits without leaving dirty state on error.
+- **`ProductCatalog` cache & learned data**: Enforced a global LRU cap (`2000` entries) protecting active item barcodes, refreshed cached entries on explicit language switches while reusing cache when language is omitted, cleared learned entries only on explicit barcode removal in `update_item` (when unused by other items, preserving `delete_item` retention), and added `async_add_barcode` TOCTOU re-check and learned `pack_amount` conversion.
+- **Frontend concurrency & scanner teardown**: Added WebSocket reconnect and re-attach refreshes (panel and card), preserved Stock filter bar focus/DOM across live updates, sent field-diffs with optional `expected_updated_at` conflict detection (`item_conflict`), added double-submit guards and full HTML escaping on IDs, fixed `prep-barcode.js` zero-module guard, and hardened `BarcodeScanner` abort/Companion-App restore/post-await/photo bitmap cleanup.
+
+### Changed
+- Added revision- and settings-keyed `summary()` caching with shallow-copy isolation in `PrepManager`, plus `toast.synced_partial`, `error.item_conflict`, and `error.admin_required` translations in EN/DA.
+- Added automated test and JS syntax check jobs to `.github/workflows/validate.yml` with read-only permissions, updated the debounced auto-sync test, and added comprehensive hardening tests in `tests/test_enhancements.py`.
+
 ## [0.4.2] - 2026-12-28
 
 ### Added

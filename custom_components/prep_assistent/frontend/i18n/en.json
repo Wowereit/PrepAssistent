@@ -178,7 +178,8 @@
     "items_deleted": { "one": "{count} item deleted", "other": "{count} items deleted" },
     "bulk_done": { "one": "{count} item updated", "other": "{count} items updated" },
     "synced": { "one": "{count} item added to {target}", "other": "{count} items added to {target}" },
-    "synced_none": "All missing items are already on {target}"
+    "synced_none": "All missing items are already on {target}",
+    "synced_partial": "Synced {added} item(s) to {target}, {failed} failed"
   },
   "unit": {
     "pcs": "pcs",
@@ -227,7 +228,9 @@
     "location_exists": "Storage location “{location}” already exists",
     "no_external_todo": "No external to-do list is configured",
     "external_todo_self": "Cannot sync PrepAssistent to its own shopping list",
-    "invalid_external_todo": "Invalid to-do entity: {entity_id}"
+    "invalid_external_todo": "Invalid to-do entity: {entity_id}",
+    "item_conflict": "This item was updated elsewhere. Please reopen it and try again.",
+    "admin_required": "Administrator privileges are required for this action"
   },
   "notify": {
     "title": "PrepAssistent: {summary}",

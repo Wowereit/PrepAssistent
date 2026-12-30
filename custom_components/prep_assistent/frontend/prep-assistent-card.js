@@ -39,6 +39,8 @@ class PrepAssistentCard extends HTMLElement {
     this._data = null;
     this._error = null;
     this._unsub = null;
+    this._boundConnection = null;
+    this._onReconnect = () => this._scheduleLoad();
   }
 
   static getConfigForm() {
@@ -80,11 +82,35 @@ class PrepAssistentCard extends HTMLElement {
     return { columns: 12, min_columns: 6 };
   }
 
+  _attachConnection() {
+    const conn = this._hass?.connection;
+    if (!conn || this._boundConnection === conn) return;
+    this._detachConnection();
+    if (typeof conn.addEventListener === "function") {
+      conn.addEventListener("ready", this._onReconnect);
+      this._boundConnection = conn;
+    }
+  }
+
+  _detachConnection() {
+    if (this._boundConnection && typeof this._boundConnection.removeEventListener === "function") {
+      this._boundConnection.removeEventListener("ready", this._onReconnect);
+    }
+    this._boundConnection = null;
+  }
+
   connectedCallback() {
-    if (this._hass && !this._unsub) this._subscribe();
+    if (this._hass) {
+      this._attachConnection();
+      if (!this._unsub) this._subscribe();
+      if (this._data) this._scheduleLoad();
+    }
   }
 
   disconnectedCallback() {
+    clearTimeout(this._loadTimer);
+    this._loadTimer = null;
+    this._detachConnection();
     if (this._unsub) {
       this._unsub.then((unsub) => unsub()).catch(() => {});
       this._unsub = null;
@@ -93,7 +119,10 @@ class PrepAssistentCard extends HTMLElement {
 
   async _init(locale) {
     await this._i18n.set(locale);
-    if (this.isConnected) this._subscribe();
+    if (this.isConnected) {
+      this._attachConnection();
+      this._subscribe();
+    }
     await this._load();
   }
 
@@ -228,7 +257,7 @@ class PrepAssistentCard extends HTMLElement {
       .slice(0, max)
       .map(
         (i) => `<div class="row">
-          <button class="icon-btn" data-action="buy" data-id="${i.id}" title="${t("stock.buy")}"><ha-icon icon="mdi:checkbox-blank-outline"></ha-icon></button>
+          <button class="icon-btn" data-action="buy" data-id="${esc(i.id)}" title="${t("stock.buy")}"><ha-icon icon="mdi:checkbox-blank-outline"></ha-icon></button>
           <div class="grow"><div class="title">${esc(i.name)}</div>
           <div class="sub">${t("stock.missing_qty", { quantity: `${i18n.num(i.missing)} ${i.unit}` })}</div></div>
         </div>`,

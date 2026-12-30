@@ -178,7 +178,8 @@
     "items_deleted": { "one": "{count} vare slettet", "other": "{count} varer slettet" },
     "bulk_done": { "one": "{count} vare ændret", "other": "{count} varer ændret" },
     "synced": { "one": "{count} vare tilføjet til {target}", "other": "{count} varer tilføjet til {target}" },
-    "synced_none": "Alle manglende varer er allerede på {target}"
+    "synced_none": "Alle manglende varer er allerede på {target}",
+    "synced_partial": "Synkroniserede {added} vare(r) til {target}, {failed} mislykkedes"
   },
   "unit": {
     "pcs": "stk.",
@@ -227,7 +228,9 @@
     "location_exists": "Opbevaringsstedet »{location}« findes allerede",
     "no_external_todo": "Ingen ekstern to-do-liste er konfigureret",
     "external_todo_self": "Kan ikke synkronisere PrepAssistent med sin egen indkøbsliste",
-    "invalid_external_todo": "Ugyldig to-do-entitet: {entity_id}"
+    "invalid_external_todo": "Ugyldig to-do-entitet: {entity_id}",
+    "item_conflict": "Varen blev ændret et andet sted. Åbn den igen og prøv på ny.",
+    "admin_required": "Administratorrettigheder er påkrævet for denne handling"
   },
   "notify": {
     "title": "PrepAssistent: {summary}",

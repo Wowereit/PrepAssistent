@@ -5,7 +5,7 @@
  */
 
 // Gemeinsame Hilfen mit derselben Versions-Query laden (Cache-Busting)
-const { I18n, esc, addDays, localeOf, FALLBACK_LANGUAGE } = await import(
+const { I18n, esc, addDays, safeHttpsUrl, normalizeText, localeOf, FALLBACK_LANGUAGE } = await import(
   new URL(`./prep-common.js${new URL(import.meta.url).search}`, import.meta.url)
 );
 const VERSION_QUERY = new URL(import.meta.url).search;
@@ -26,11 +26,16 @@ class PrepAssistentPanel extends HTMLElement {
     this._filter = { ...EMPTY_FILTER };
     this._selecting = false;
     this._syncingTodo = false;
+    this._submitting = false;
+    this._activeScanner = null;
+    this._stockShellSig = "";
     this._selected = new Set();
     this._rangePersons = null;
     this._tpl = { id: null, persons: 2, days: 10, mode: "new", listId: "", listName: "", preview: null };
     this._dialog = null;
     this._unsub = null;
+    this._boundConnection = null;
+    this._onReconnect = () => this._scheduleLoad();
     this._tipsOpen = this._loadTipsOpen();
     this._i18n = new I18n();
   }
@@ -55,11 +60,38 @@ class PrepAssistentPanel extends HTMLElement {
     if (this._menuButton) this._menuButton.narrow = narrow;
   }
 
+  _attachConnection() {
+    const conn = this._hass?.connection;
+    if (!conn || this._boundConnection === conn) return;
+    this._detachConnection();
+    if (typeof conn.addEventListener === "function") {
+      conn.addEventListener("ready", this._onReconnect);
+      this._boundConnection = conn;
+    }
+  }
+
+  _detachConnection() {
+    if (this._boundConnection && typeof this._boundConnection.removeEventListener === "function") {
+      this._boundConnection.removeEventListener("ready", this._onReconnect);
+    }
+    this._boundConnection = null;
+  }
+
   connectedCallback() {
-    if (this._hass && this._initialized && !this._unsub) this._subscribe();
+    if (this._hass && this._initialized) {
+      this._attachConnection();
+      if (!this._unsub) this._subscribe();
+      this._scheduleLoad();
+    }
   }
 
   disconnectedCallback() {
+    this._activeScanner?.abort();
+    clearTimeout(this._loadTimer);
+    this._loadTimer = null;
+    clearTimeout(this._previewTimer);
+    this._previewTimer = null;
+    this._detachConnection();
     if (this._unsub) {
       this._unsub.then((unsub) => unsub()).catch(() => {});
       this._unsub = null;
@@ -70,6 +102,7 @@ class PrepAssistentPanel extends HTMLElement {
     this._initialized = true;
     await this._setLanguage(this._localeOf(this._hass));
     this._renderShell();
+    this._attachConnection();
     this._subscribe();
     await Promise.all([this._load(), this._loadTemplates()]);
   }
@@ -245,7 +278,10 @@ class PrepAssistentPanel extends HTMLElement {
     root.addEventListener("change", (ev) => this._onInput(ev));
     root.addEventListener("submit", (ev) => this._onSubmit(ev));
     root.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && this._dialog) {
+      if (ev.key === "Escape" && this._activeScanner) {
+        ev.preventDefault();
+        this._activeScanner.abort();
+      } else if (ev.key === "Escape" && this._dialog) {
         this._closeDialog();
       } else if (ev.key === "Enter" && ev.target?.id === "barcode-input" && this._dialog?.kind === "item") {
         ev.preventDefault();
@@ -277,7 +313,18 @@ class PrepAssistentPanel extends HTMLElement {
       </div>`;
   }
 
-  _render() {
+  _currentStockShellSig() {
+    return JSON.stringify({
+      listId: this._listId,
+      selecting: this._selecting,
+      lists: this._data.lists.map((l) => [l.id, l.name, l.description]),
+      categories: this._data.categories.map((c) => [c.id, c.name, c.icon, c.renamed]),
+      locations: this._data.locations,
+      lang: this._lang,
+    });
+  }
+
+  _render(force = false) {
     if (!this._data) return;
     const tabs = [
       ["overview", "mdi:view-dashboard-outline"],
@@ -300,7 +347,13 @@ class PrepAssistentPanel extends HTMLElement {
     const content = this.shadowRoot.getElementById("content");
     if (this._tab === "overview") content.innerHTML = this._renderOverview();
     else if (this._tab === "stock") {
+      const sig = this._data.lists.length ? this._currentStockShellSig() : "";
+      if (!force && sig && this.shadowRoot.getElementById("item-table") && this._stockShellSig === sig) {
+        this._renderItemTable();
+        return;
+      }
       content.innerHTML = this._renderStock();
+      this._stockShellSig = sig;
       this._renderItemTable();
     } else if (this._tab === "manage") content.innerHTML = this._renderManage();
     else content.innerHTML = this._renderTemplates();
@@ -328,7 +381,7 @@ class PrepAssistentPanel extends HTMLElement {
           .slice(0, 12)
           .map(
             (i) => `
-          <button class="attention-row" data-action="edit-item" data-id="${i.id}">
+          <button class="attention-row" data-action="edit-item" data-id="${esc(i.id)}">
             <ha-icon icon="${esc(this._category(i.category).icon)}"></ha-icon>
             <div class="grow">
               <div class="title">${esc(i.name)}</div>
@@ -358,7 +411,7 @@ class PrepAssistentPanel extends HTMLElement {
         const range = this._data.list_ranges?.[list.id];
         const rangeText = range?.days != null ? ` · ${t("overview.range_short", { days: this._i18n.rangeText(range.days) })}` : "";
         return `
-          <button class="card list-card" data-action="open-list" data-id="${list.id}">
+          <button class="card list-card" data-action="open-list" data-id="${esc(list.id)}">
             <div class="list-head">
               <ha-icon icon="mdi:warehouse"></ha-icon>
               <div class="grow"><div class="title">${esc(list.name)}</div>
@@ -538,7 +591,7 @@ class PrepAssistentPanel extends HTMLElement {
     }
     const chips = [{ id: "", name: this._t("stock.all_lists") }, ...lists]
       .map(
-        (l) => `<button class="chip ${this._listId === l.id ? "active" : ""}" data-action="select-list" data-id="${l.id}">${esc(l.name)}</button>`,
+        (l) => `<button class="chip ${this._listId === l.id ? "active" : ""}" data-action="select-list" data-id="${esc(l.id)}">${esc(l.name)}</button>`,
       )
       .join("");
     const current = this._list(this._listId);
@@ -550,8 +603,8 @@ class PrepAssistentPanel extends HTMLElement {
         current
           ? `<div class="list-info">
               <div class="grow"><h2>${esc(current.name)}</h2>${current.description ? `<div class="sub">${esc(current.description)}</div>` : ""}</div>
-              <button class="icon-btn" data-action="edit-list" data-id="${current.id}" title="${t("stock.edit_list")}"><ha-icon icon="mdi:pencil"></ha-icon></button>
-              <button class="icon-btn danger" data-action="del-list" data-id="${current.id}" title="${t("stock.delete_list")}"><ha-icon icon="mdi:delete"></ha-icon></button>
+              <button class="icon-btn" data-action="edit-list" data-id="${esc(current.id)}" title="${t("stock.edit_list")}"><ha-icon icon="mdi:pencil"></ha-icon></button>
+              <button class="icon-btn danger" data-action="del-list" data-id="${esc(current.id)}" title="${t("stock.delete_list")}"><ha-icon icon="mdi:delete"></ha-icon></button>
             </div>`
           : ""
       }
@@ -647,11 +700,17 @@ class PrepAssistentPanel extends HTMLElement {
     try {
       const res = await this._ws({ type: "prep_assistent/shopping_list/sync" });
       const target = this._todoTargetName(res.entity_id || entity);
-      this._toast(
-        res.added > 0
-          ? this._t("toast.synced", { count: res.added, target })
-          : this._t("toast.synced_none", { target }),
-      );
+      if (res.failed?.length) {
+        this._toast(
+          this._t("toast.synced_partial", { added: res.added, failed: res.failed.length, target }),
+        );
+      } else {
+        this._toast(
+          res.added > 0
+            ? this._t("toast.synced", { count: res.added, target })
+            : this._t("toast.synced_none", { target }),
+        );
+      }
     } catch {
       // Fehlermeldung wurde bereits von _ws angezeigt
     } finally {
@@ -692,15 +751,15 @@ class PrepAssistentPanel extends HTMLElement {
         : "";
     return `
       <div class="item-row status-${i.status} ${this._selecting ? "selecting" : ""}">
-        ${this._selecting ? `<input type="checkbox" class="item-check" data-action="select-item" data-id="${i.id}" ${this._selected.has(i.id) ? "checked" : ""}>` : ""}
+        ${this._selecting ? `<input type="checkbox" class="item-check" data-action="select-item" data-id="${esc(i.id)}" ${this._selected.has(i.id) ? "checked" : ""}>` : ""}
         <div class="item-name">
           <div class="title">${esc(i.name)}</div>
           ${sub ? `<div class="sub">${sub}</div>` : ""}
         </div>
         <div class="item-qty">
-          <button class="icon-btn small" data-action="dec" data-id="${i.id}" title="−1"><ha-icon icon="mdi:minus"></ha-icon></button>
+          <button class="icon-btn small" data-action="dec" data-id="${esc(i.id)}" title="−1"><ha-icon icon="mdi:minus"></ha-icon></button>
           <div class="qty-text"><b>${this._fmtNum(i.quantity)}</b>${target} ${esc(i.unit)}${total}${missing}</div>
-          <button class="icon-btn small" data-action="inc" data-id="${i.id}" title="+1"><ha-icon icon="mdi:plus"></ha-icon></button>
+          <button class="icon-btn small" data-action="inc" data-id="${esc(i.id)}" title="+1"><ha-icon icon="mdi:plus"></ha-icon></button>
         </div>
         <div class="item-date"><span class="label">${t("stock.purchased")}</span>${this._fmtDate(i.purchase_date)}</div>
         <div class="item-exp">
@@ -709,11 +768,11 @@ class PrepAssistentPanel extends HTMLElement {
           ${i.opened_date ? `<div class="sub opened"><ha-icon icon="mdi:package-variant"></ha-icon>${t("stock.opened_since", { date: this._fmtDate(i.opened_date) })}</div>` : ""}
         </div>
         <div class="item-actions">
-          ${i.quantity > 0 && !i.opened_date ? `<button class="icon-btn" data-action="open-item" data-id="${i.id}" title="${t("stock.open")}"><ha-icon icon="mdi:package-variant"></ha-icon></button>` : ""}
-          ${i.missing > 0 ? `<button class="icon-btn accent" data-action="buy" data-id="${i.id}" title="${t("stock.buy")}"><ha-icon icon="mdi:cart-check"></ha-icon></button>` : ""}
-          <button class="icon-btn" data-action="edit-item" data-id="${i.id}" title="${t("stock.edit")}"><ha-icon icon="mdi:pencil"></ha-icon></button>
-          <button class="icon-btn" data-action="dup-item" data-id="${i.id}" title="${t("stock.duplicate")}"><ha-icon icon="mdi:content-copy"></ha-icon></button>
-          <button class="icon-btn danger" data-action="del-item" data-id="${i.id}" title="${t("stock.delete")}"><ha-icon icon="mdi:delete"></ha-icon></button>
+          ${i.quantity > 0 && !i.opened_date ? `<button class="icon-btn" data-action="open-item" data-id="${esc(i.id)}" title="${t("stock.open")}"><ha-icon icon="mdi:package-variant"></ha-icon></button>` : ""}
+          ${i.missing > 0 ? `<button class="icon-btn accent" data-action="buy" data-id="${esc(i.id)}" title="${t("stock.buy")}"><ha-icon icon="mdi:cart-check"></ha-icon></button>` : ""}
+          <button class="icon-btn" data-action="edit-item" data-id="${esc(i.id)}" title="${t("stock.edit")}"><ha-icon icon="mdi:pencil"></ha-icon></button>
+          <button class="icon-btn" data-action="dup-item" data-id="${esc(i.id)}" title="${t("stock.duplicate")}"><ha-icon icon="mdi:content-copy"></ha-icon></button>
+          <button class="icon-btn danger" data-action="del-item" data-id="${esc(i.id)}" title="${t("stock.delete")}"><ha-icon icon="mdi:delete"></ha-icon></button>
         </div>
       </div>`;
   }
@@ -742,14 +801,17 @@ class PrepAssistentPanel extends HTMLElement {
       )
       .join("");
 
-    const userDir = esc(this._t("templates.user_dir", { path: "\u0000" })).replace("\u0000", `<code>${esc(td.user_template_dir)}</code>`);
+    const userDir = esc(this._t("templates.user_dir", { path: "\u0000" })).replace("\u0000", () => `<code>${esc(td.user_template_dir)}</code>`);
+    const reloadBtn = this._hass?.user?.is_admin
+      ? `<button data-action="reload-tpl"><ha-icon icon="mdi:refresh"></ha-icon>${t("templates.reload")}</button>`
+      : "";
     return `
       <div class="tpl-intro">
         <div class="grow">
           <h2>${t("templates.title")}</h2>
           <div class="sub">${userDir}</div>
         </div>
-        <button data-action="reload-tpl"><ha-icon icon="mdi:refresh"></ha-icon>${t("templates.reload")}</button>
+        ${reloadBtn}
       </div>
       ${errors}
       <div class="tpl-grid">${cards || `<div class="card empty small">${t("templates.none")}</div>`}</div>
@@ -793,7 +855,7 @@ class PrepAssistentPanel extends HTMLElement {
             </select>
             ${
               s.mode === "existing" && lists.length
-                ? `<select data-tpl="listId">${lists.map((l) => `<option value="${l.id}" ${s.listId === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`
+                ? `<select data-tpl="listId">${lists.map((l) => `<option value="${esc(l.id)}" ${s.listId === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`
                 : `<input type="text" data-tpl="listName" placeholder="${esc(this._defaultListName(tpl))}" value="${esc(s.listName)}">`
             }
           </label>
@@ -856,6 +918,7 @@ class PrepAssistentPanel extends HTMLElement {
       if (requestId !== this._previewRequest) return;
       s.preview = res.items;
     } catch (err) {
+      if (requestId !== this._previewRequest) return;
       s.preview = [];
       this._toast(this._t("templates.preview_error", { error: this._errText(err) }));
     }
@@ -953,7 +1016,7 @@ class PrepAssistentPanel extends HTMLElement {
     const count = this._selected.size;
     let input;
     if (field === "list_id") {
-      input = `<select name="value">${this._data.lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join("")}</select>`;
+      input = `<select name="value">${this._data.lists.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select>`;
     } else if (field === "category") {
       input = `<select name="value">${this._data.categories.map((c) => `<option value="${esc(c.id)}">${esc(this._catName(c))}</option>`).join("")}</select>`;
     } else {
@@ -982,7 +1045,39 @@ class PrepAssistentPanel extends HTMLElement {
 
   // ------------------------------------------------------------- Dialoge
 
+  _snapshotItem(item) {
+    const numOrNull = (val) => (val === null || val === undefined || val === "" ? null : Number(val));
+    return {
+      name: item.name ?? "",
+      list_id: item.list_id ?? "",
+      category: item.category ?? "sonstiges",
+      quantity: Number(item.quantity ?? 0),
+      target_quantity: numOrNull(item.target_quantity),
+      unit: item.unit ?? "",
+      location: item.location ?? "",
+      purchase_date: item.purchase_date || null,
+      expiry_date: item.expiry_date || null,
+      notes: item.notes ?? "",
+      shelf_life_days: numOrNull(item.shelf_life_days),
+      opened_shelf_life_days: numOrNull(item.opened_shelf_life_days),
+      opened_date: item.opened_date || null,
+      kcal_per_unit: numOrNull(item.kcal_per_unit),
+      water_per_unit: numOrNull(item.water_per_unit),
+      barcodes: Array.isArray(item.barcodes) ? [...item.barcodes] : (item.barcode ? [item.barcode] : []),
+      updated_at: item.updated_at ?? null,
+    };
+  }
+
+  _setDialogBusy(busy) {
+    const form = this.shadowRoot.getElementById("dialog-form");
+    if (!form) return;
+    form.querySelectorAll("button[type=submit], button[data-action=scan-consume], button[data-action=scan-quick-add]").forEach((btn) => {
+      btn.disabled = busy;
+    });
+  }
+
   _openItemDialog(mode, item, prefill = null) {
+    if ((mode === "edit" || mode === "buy" || mode === "duplicate") && !item) return;
     const t = (key, params) => esc(this._t(key, params));
     const today = this._data.today;
     const listId = item?.list_id || this._listId || this._data.lists[0]?.id;
@@ -1009,14 +1104,21 @@ class PrepAssistentPanel extends HTMLElement {
     }
     const titles = { create: "dialog.add_item", edit: "dialog.edit_item", buy: "dialog.buy_item", duplicate: "dialog.duplicate_item" };
     const barcodes = Array.isArray(v.barcodes) ? [...v.barcodes] : (v.barcode ? [v.barcode] : []);
-    this._dialog = { kind: "item", mode, itemId: mode === "edit" || mode === "buy" ? item.id : null, barcodes };
+    const isExisting = mode === "edit" || mode === "buy";
+    this._dialog = {
+      kind: "item",
+      mode,
+      itemId: isExisting ? item.id : null,
+      barcodes,
+      initial: isExisting ? this._snapshotItem(item) : null,
+    };
     const extras = ["shelf_life_days", "opened_date", "opened_shelf_life_days", "kcal_per_unit", "water_per_unit"];
     const openExtras = (mode === "edit" || prefill) && (barcodes.length > 0 || extras.some((k) => v[k] !== null && v[k] !== undefined && v[k] !== ""));
     this._showDialog(
       this._t(titles[mode]),
       `
       <label class="span2">${t("dialog.name")}<input name="name" required maxlength="200" value="${esc(v.name)}"></label>
-      <label>${t("dialog.list")}<select name="list_id">${this._data.lists.map((l) => `<option value="${l.id}" ${l.id === listId ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></label>
+      <label>${t("dialog.list")}<select name="list_id">${this._data.lists.map((l) => `<option value="${esc(l.id)}" ${l.id === listId ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></label>
       <label>${t("dialog.category")}<select name="category">${this._data.categories.map((c) => `<option value="${esc(c.id)}" ${c.id === v.category ? "selected" : ""}>${esc(this._catName(c))}</option>`).join("")}</select></label>
       <label>${t("dialog.quantity")}<input name="quantity" type="number" step="any" min="0" required value="${v.quantity ?? 0}"></label>
       <label>${t("dialog.unit")}<input name="unit" maxlength="30" list="units" value="${esc(v.unit ?? this._t("unit.pcs"))}"></label>
@@ -1028,8 +1130,8 @@ class PrepAssistentPanel extends HTMLElement {
       <details class="span2 more" ${openExtras ? "open" : ""}>
         <summary>${t("dialog.more")}</summary>
         <div class="form-grid">
-          <label>${t("dialog.shelf_life_days")}<input name="shelf_life_days" type="number" min="0" step="1" value="${v.shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
-          <label>${t("dialog.opened_shelf_life_days")}<input name="opened_shelf_life_days" type="number" min="0" step="1" value="${v.opened_shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
+          <label>${t("dialog.shelf_life_days")}<input name="shelf_life_days" type="number" min="0" max="36500" step="1" value="${v.shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
+          <label>${t("dialog.opened_shelf_life_days")}<input name="opened_shelf_life_days" type="number" min="0" max="36500" step="1" value="${v.opened_shelf_life_days ?? ""}" placeholder="${t("dialog.optional")}"></label>
           <label>${t("dialog.opened_date")}<input name="opened_date" type="date" value="${esc(v.opened_date)}"></label>
           <div class="span2 barcode-field">
             <label for="barcode-input">${t("scan.barcodes")}</label>
@@ -1109,6 +1211,7 @@ class PrepAssistentPanel extends HTMLElement {
     // Formulare des Scanner-Overlays behandelt der Scanner selbst
     if (form.id !== "dialog-form") return;
     ev.preventDefault();
+    if (this._submitting || !this._dialog) return;
     const errorEl = this.shadowRoot.getElementById("form-error");
     if (!form.checkValidity()) {
       errorEl.textContent = this._t("dialog.check_required");
@@ -1121,6 +1224,8 @@ class PrepAssistentPanel extends HTMLElement {
       await this._submitScan(data, ev.submitter?.dataset.next === "1");
       return;
     }
+    this._submitting = true;
+    this._setDialogBusy(true);
     try {
       if (d.kind === "list") {
         if (d.listId) {
@@ -1170,14 +1275,33 @@ class PrepAssistentPanel extends HTMLElement {
         delete payload.barcode_input;
         delete payload.barcode;
         if (d.itemId) {
-          await this._hass.callWS({ type: "prep_assistent/item/update", item_id: d.itemId, ...payload });
+          const diff = {};
+          for (const [key, val] of Object.entries(payload)) {
+            const prev = d.initial?.[key];
+            const same = Array.isArray(val)
+              ? Array.isArray(prev) && val.length === prev.length && val.every((x, idx) => x === prev[idx])
+              : val === prev;
+            if (!same) diff[key] = val;
+          }
+          if (!Object.keys(diff).length) {
+            this._closeDialog();
+            return;
+          }
+          const msg = { type: "prep_assistent/item/update", item_id: d.itemId, ...diff };
+          if (d.initial?.updated_at && (d.mode === "buy" || "quantity" in diff || "barcodes" in diff)) {
+            msg.expected_updated_at = d.initial.updated_at;
+          }
+          await this._hass.callWS(msg);
         } else {
           await this._hass.callWS({ type: "prep_assistent/item/create", ...payload });
         }
       }
     } catch (err) {
-      errorEl.textContent = this._errText(err);
+      if (errorEl) errorEl.textContent = this._errText(err);
       return;
+    } finally {
+      this._submitting = false;
+      this._setDialogBusy(false);
     }
     const scanNext = d.scanNext;
     this._closeDialog();
@@ -1200,35 +1324,38 @@ class PrepAssistentPanel extends HTMLElement {
     switch (action) {
       case "tab":
         this._tab = id;
-        this._render();
+        this._render(true);
         if (id === "templates" && this._tpl.id) this._schedulePreview();
         break;
       case "goto-status":
         this._tab = "stock";
         this._listId = "";
         this._filter = { ...EMPTY_FILTER, status: id };
-        this._render();
+        this._render(true);
         break;
       case "goto-category":
         this._tab = "stock";
         this._listId = "";
         this._filter = { ...EMPTY_FILTER, category: id };
-        this._render();
+        this._render(true);
         break;
       case "open-list":
       case "select-list":
         this._tab = "stock";
         this._listId = id;
-        this._render();
+        this._render(true);
         break;
       case "add-list":
         this._openListDialog(null);
         break;
-      case "edit-list":
-        this._openListDialog(this._list(id));
+      case "edit-list": {
+        const list = this._list(id);
+        if (list) this._openListDialog(list);
         break;
+      }
       case "del-list": {
         const list = this._list(id);
+        if (!list) break;
         const count = this._data.items.filter((i) => i.list_id === id).length;
         if (confirm(this._t("confirm.delete_list", { name: list.name, count }))) {
           await this._ws({ type: "prep_assistent/list/delete", list_id: id }, this._t("toast.list_deleted")).catch(() => {});
@@ -1240,20 +1367,29 @@ class PrepAssistentPanel extends HTMLElement {
         if (!this._data.lists.length) this._openListDialog(null);
         else this._openItemDialog("create");
         break;
-      case "edit-item":
-        this._openItemDialog("edit", item());
+      case "edit-item": {
+        const target = item();
+        if (target) this._openItemDialog("edit", target);
         break;
-      case "buy":
-        this._openItemDialog("buy", item());
+      }
+      case "buy": {
+        const target = item();
+        if (target) this._openItemDialog("buy", target);
         break;
-      case "dup-item":
-        this._openItemDialog("duplicate", item());
+      }
+      case "dup-item": {
+        const target = item();
+        if (target) this._openItemDialog("duplicate", target);
         break;
-      case "del-item":
-        if (confirm(this._t("confirm.delete_item", { name: item().name }))) {
+      }
+      case "del-item": {
+        const target = item();
+        if (!target) break;
+        if (confirm(this._t("confirm.delete_item", { name: target.name }))) {
           await this._ws({ type: "prep_assistent/item/delete", item_id: id }, this._t("toast.item_deleted")).catch(() => {});
         }
         break;
+      }
       case "inc":
       case "dec":
         await this._ws({ type: "prep_assistent/item/adjust", item_id: id, delta: action === "inc" ? 1 : -1 }).catch(() => {});
@@ -1302,6 +1438,7 @@ class PrepAssistentPanel extends HTMLElement {
         }
         break;
       case "scan-quick-add": {
+        if (this._submitting || !this._dialog) break;
         const form = this.shadowRoot.getElementById("dialog-form");
         if (!form) break;
         const packsInput = form.elements.packs;
@@ -1321,7 +1458,7 @@ class PrepAssistentPanel extends HTMLElement {
       case "toggle-select":
         this._selecting = !this._selecting;
         this._selected.clear();
-        this._render();
+        this._render(true);
         break;
       case "select-item":
         if (el.checked) this._selected.add(id);
@@ -1343,7 +1480,7 @@ class PrepAssistentPanel extends HTMLElement {
         break;
       case "range-persons":
         this._rangePersons = Math.min(100, Math.max(1, (this._rangePersons || this._data.range.persons) + Number(id)));
-        this._render();
+        this._render(true);
         break;
       case "add-cat":
         this._openCategoryDialog(null);
@@ -1380,24 +1517,25 @@ class PrepAssistentPanel extends HTMLElement {
         this._tab = "stock";
         this._listId = "";
         this._filter = { ...EMPTY_FILTER, location: id };
-        this._render();
+        this._render(true);
         break;
       case "select-tpl": {
-        const tpl = this._tplData.templates.find((x) => x.id === id);
+        const tpl = this._tplData?.templates.find((x) => x.id === id);
+        if (!tpl) break;
         this._tpl = { ...this._tpl, id, persons: tpl.default_persons, days: tpl.default_days, listName: "", preview: null };
-        this._render();
+        this._render(true);
         this._updatePreview();
         this.shadowRoot.querySelector(".tpl-config")?.scrollIntoView({ behavior: "smooth", block: "start" });
         break;
       }
       case "tpl-persons":
         this._tpl.persons = Math.min(100, Math.max(1, this._tpl.persons + Number(id)));
-        this._render();
+        this._render(true);
         this._schedulePreview();
         break;
       case "tpl-days":
         this._tpl.days = Number(id);
-        this._render();
+        this._render(true);
         this._schedulePreview();
         break;
       case "reload-tpl":
@@ -1469,12 +1607,15 @@ class PrepAssistentPanel extends HTMLElement {
     this._scanning = true;
     try {
       const { BarcodeScanner } = await import(new URL(`./prep-scanner.js${VERSION_QUERY}`, import.meta.url));
+      if (!this.isConnected) return null;
       const scanner = new BarcodeScanner({ hass: this._hass, i18n: this._i18n, host: this.shadowRoot.getElementById("scanner") });
+      this._activeScanner = scanner;
       return await scanner.scan();
     } catch (err) {
-      this._toast(this._t("toast.error", { error: this._errText(err) }));
+      if (this.isConnected) this._toast(this._t("toast.error", { error: this._errText(err) }));
       return null;
     } finally {
+      this._activeScanner = null;
       this._scanning = false;
     }
   }
@@ -1486,15 +1627,16 @@ class PrepAssistentPanel extends HTMLElement {
       return;
     }
     const code = await this._scanCode();
-    if (!code) return;
+    if (!code || !this.isConnected) return;
     this._toast(this._t("scan.looking_up", { code }));
     let res;
     try {
       res = await this._hass.callWS({ type: "prep_assistent/barcode/lookup", barcode: code, language: this._lang });
     } catch (err) {
-      this._toast(this._t("scan.lookup_failed", { error: this._errText(err) }));
+      if (this.isConnected) this._toast(this._t("scan.lookup_failed", { error: this._errText(err) }));
       return;
     }
+    if (!this.isConnected) return;
     this._openScanDialog(res);
   }
 
@@ -1529,7 +1671,7 @@ class PrepAssistentPanel extends HTMLElement {
       const missingText = i.missing > 0 ? ` · <span class="warn-text">${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })}</span>` : "";
       const listText = i.list_name ? ` · ${esc(i.list_name)}` : "";
       return `
-        <button type="button" class="scan-link-row ${selectedId === i.id ? "active" : ""}" data-action="scan-select" data-id="${i.id}">
+        <button type="button" class="scan-link-row ${selectedId === i.id ? "active" : ""}" data-action="scan-select" data-id="${esc(i.id)}">
           <div class="grow">
             <div class="title">${esc(i.name)}</div>
             <div class="sub">${qtyText}${missingText}${listText}</div>
@@ -1550,6 +1692,7 @@ class PrepAssistentPanel extends HTMLElement {
   _openScanDialog(res) {
     const t = (key, params) => esc(this._t(key, params));
     const p = res.product;
+    const imageUrl = safeHttpsUrl(p?.image_url);
     const title = res.items[0]?.name || res.defaults.name;
     const meta = [p?.brand, p?.quantity_text].filter(Boolean).map(esc).join(" · ");
     const source = res.source ? t(`scan.source.${res.source}`) : "";
@@ -1558,7 +1701,7 @@ class PrepAssistentPanel extends HTMLElement {
 
     const head = `
       <div class="span2 scan-head">
-        ${p?.image_url ? `<img src="${esc(p.image_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<ha-icon icon="mdi:barcode"></ha-icon>`}
+        ${imageUrl ? `<img src="${esc(imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<ha-icon icon="mdi:barcode"></ha-icon>`}
         <div class="grow">
           ${title ? `<div class="title">${esc(title)}</div>` : ""}
           ${meta ? `<div class="sub">${meta}</div>` : ""}
@@ -1569,7 +1712,7 @@ class PrepAssistentPanel extends HTMLElement {
 
     if (res.items.length > 0) {
       const option = (i) =>
-        `<option value="${i.id}">${esc(i.name)} – ${this._fmtNum(i.quantity)} ${esc(i.unit)}${i.missing > 0 ? ` (${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })})` : ""} · ${esc(i.list_name)}${i.effective_expiry ? ` · ${this._fmtDate(i.effective_expiry)}` : ""}</option>`;
+        `<option value="${esc(i.id)}">${esc(i.name)} – ${this._fmtNum(i.quantity)} ${esc(i.unit)}${i.missing > 0 ? ` (${t("stock.missing_qty", { quantity: `${this._fmtNum(i.missing)} ${i.unit}` })})` : ""} · ${esc(i.list_name)}${i.effective_expiry ? ` · ${this._fmtDate(i.effective_expiry)}` : ""}</option>`;
       const preselect = res.items[0].id;
       this._dialog = { kind: "scan", lookup: res, expiryTouched: false };
       this._showDialog(
@@ -1604,7 +1747,7 @@ class PrepAssistentPanel extends HTMLElement {
             ${res.suggestions
               .map(
                 (i) =>
-                  `<button type="button" class="scan-quick-btn" data-action="scan-quick-add" data-id="${i.id}"><ha-icon icon="mdi:link-variant-plus"></ha-icon><span>${t("scan.add_to_item", { name: i.name })}</span></button>`,
+                  `<button type="button" class="scan-quick-btn" data-action="scan-quick-add" data-id="${esc(i.id)}"><ha-icon icon="mdi:link-variant-plus"></ha-icon><span>${t("scan.add_to_item", { name: i.name })}</span></button>`,
               )
               .join("")}
           </div>
@@ -1654,6 +1797,8 @@ class PrepAssistentPanel extends HTMLElement {
     if (hintEl) {
       let hint = "";
       if (item) {
+        const normItemName = normalizeText(item.name);
+        const normItemUnit = normalizeText(item.unit);
         const hasGroupStock =
           (item.group_quantity ?? item.quantity) > 0 &&
           (item.batch_count > 1 ||
@@ -1661,8 +1806,8 @@ class PrepAssistentPanel extends HTMLElement {
             this._data.items.some(
               (other) =>
                 other.list_id === item.list_id &&
-                other.name.trim().toLowerCase() === item.name.trim().toLowerCase() &&
-                other.unit.trim().toLowerCase() === item.unit.trim().toLowerCase() &&
+                normalizeText(other.name) === normItemName &&
+                normalizeText(other.unit) === normItemUnit &&
                 other.quantity > 0 &&
                 Boolean(other.expiry_date),
             ));
@@ -1682,6 +1827,7 @@ class PrepAssistentPanel extends HTMLElement {
   }
 
   async _commitScanAdd(targetId, packs, expiryDate, scanNext) {
+    if (this._submitting || !this._dialog?.lookup) return;
     const res = this._dialog.lookup;
     if (targetId === NEW_ITEM || !targetId) {
       this._closeDialog();
@@ -1693,6 +1839,8 @@ class PrepAssistentPanel extends HTMLElement {
       this._dialog.scanNext = scanNext;
       return;
     }
+    this._submitting = true;
+    this._setDialogBusy(true);
     let result;
     try {
       result = await this._hass.callWS({
@@ -1703,8 +1851,12 @@ class PrepAssistentPanel extends HTMLElement {
         ...(expiryDate ? { expiry_date: expiryDate } : {}),
       });
     } catch (err) {
-      this.shadowRoot.getElementById("form-error").textContent = this._errText(err);
+      const errorEl = this.shadowRoot.getElementById("form-error");
+      if (errorEl) errorEl.textContent = this._errText(err);
       return;
+    } finally {
+      this._submitting = false;
+      this._setDialogBusy(false);
     }
     this._closeDialog();
     const params = { amount: this._fmtNum(result.amount), unit: result.unit, name: result.item.name };
@@ -1717,21 +1869,31 @@ class PrepAssistentPanel extends HTMLElement {
   }
 
   async _consumeScanned() {
+    if (this._submitting || !this._dialog?.lookup) return;
     const item = this._scanTarget();
     const packs = Number(this.shadowRoot.querySelector("#dialog-form input[name=packs]")?.value || 1);
     if (!item) return;
-    const res = await this._ws({
-      type: "prep_assistent/barcode/consume",
-      barcode: this._dialog.lookup.barcode,
-      item_id: item.id,
-      packs,
-    }).catch(() => null);
+    this._submitting = true;
+    this._setDialogBusy(true);
+    let res;
+    try {
+      res = await this._ws({
+        type: "prep_assistent/barcode/consume",
+        barcode: this._dialog.lookup.barcode,
+        item_id: item.id,
+        packs,
+      }).catch(() => null);
+    } finally {
+      this._submitting = false;
+      this._setDialogBusy(false);
+    }
     if (!res) return;
     this._closeDialog();
     this._toast(this._t("scan.consumed", { amount: this._fmtNum(res.amount), unit: res.unit, name: res.item.name }));
   }
 
   async _applyTemplate() {
+    if (this._submitting) return;
     const s = this._tpl;
     const msg = {
       type: "prep_assistent/template/apply",
@@ -1742,11 +1904,17 @@ class PrepAssistentPanel extends HTMLElement {
     };
     if (s.mode === "existing" && s.listId) msg.list_id = s.listId;
     else if (s.listName.trim()) msg.list_name = s.listName.trim();
+    this._submitting = true;
+    const btn = this.shadowRoot.querySelector("button[data-action=apply-tpl]");
+    if (btn) btn.disabled = true;
     let res;
     try {
       res = await this._ws(msg);
     } catch {
       return;
+    } finally {
+      this._submitting = false;
+      if (btn) btn.disabled = false;
     }
     this._toast(this._t("templates.applied", { name: res.list_name, created: res.created, updated: res.updated }));
     this._tab = "stock";

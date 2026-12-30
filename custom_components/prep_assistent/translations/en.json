@@ -28,11 +28,19 @@
         }
       }
     },
+    "error": {
+      "external_todo_self": "Cannot sync PrepAssistent to its own shopping list.",
+      "invalid_external_todo": "Must be a valid todo.* entity."
+    },
     "abort": {
       "single_instance_allowed": "PrepAssistent is already configured."
     }
   },
   "options": {
+    "error": {
+      "external_todo_self": "Cannot sync PrepAssistent to its own shopping list.",
+      "invalid_external_todo": "Must be a valid todo.* entity."
+    },
     "step": {
       "init": {
         "title": "PrepAssistent options",

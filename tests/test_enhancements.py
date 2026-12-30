@@ -2,27 +2,53 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockUser,
+    async_fire_time_changed,
+)
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+import voluptuous as vol
 
 from homeassistant.components.todo import TodoListEntityFeature
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import (
+    Context,
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import selector
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from custom_components.prep_assistent import products as products_mod, schemas
+from custom_components.prep_assistent.calc import (
+    TemplateError,
+    parse_template,
+    shopping_summary,
+    todo_match_keys,
+)
+from custom_components.prep_assistent.config_flow import PrepOptionsFlow
 from custom_components.prep_assistent.const import (
     CONF_EXTERNAL_TODO_AUTO_SYNC,
     CONF_EXTERNAL_TODO_ENTITY,
     DEFAULT_EXTERNAL_TODO_AUTO_SYNC,
     DOMAIN,
     SAVE_DELAY,
+    STORAGE_KEY,
 )
+from custom_components.prep_assistent.i18n import _format, plural_category
+from custom_components.prep_assistent.manager import AUTO_SYNC_DELAY, PrepError
 
 TODAY = date(2026, 10, 20)
 TODO = "todo.prepassistent_shopping_list"
@@ -851,16 +877,30 @@ async def test_auto_sync_triggers_on_stock_changes_without_duplicates(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    _, add_calls = _register_mock_todo(hass, {EXTERNAL_TODO: []})
+    get_calls, add_calls = _register_mock_todo(hass, {EXTERNAL_TODO: []})
 
     await _add(hass, name="Rice", unit="kg", quantity=0, target_quantity=2)
     await hass.async_block_till_done()
+    # Debounced: nothing pushed before AUTO_SYNC_DELAY elapses
+    assert add_calls == []
+
+    frozen_berlin.tick(timedelta(seconds=AUTO_SYNC_DELAY + 0.5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [c["item"] for c in add_calls] == ["Rice (2 kg)"]
+    assert len(get_calls) == 1
+
+    # Two rapid stock changes coalesce into a single sync (and don't duplicate Rice)
+    await _add(hass, name="Flour", unit="kg", quantity=0, target_quantity=1)
+    await _add(hass, name="Salt", unit="kg", quantity=0, target_quantity=1)
+    await hass.async_block_till_done()
     assert [c["item"] for c in add_calls] == ["Rice (2 kg)"]
 
-    # Adding a second missing item syncs only the new item (no duplicate Rice)
-    await _add(hass, name="Flour", unit="kg", quantity=0, target_quantity=1)
+    frozen_berlin.tick(timedelta(seconds=AUTO_SYNC_DELAY + 0.5))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert [c["item"] for c in add_calls] == ["Rice (2 kg)", "Flour (1 kg)"]
+    assert len(get_calls) == 2
+    assert [c["item"] for c in add_calls] == ["Rice (2 kg)", "Flour (1 kg)", "Salt (1 kg)"]
 
 
 # ------------------------------------------- unknown-barcode linking & batches
@@ -1037,4 +1077,612 @@ async def test_suggestions_deduplicate_logical_groups_and_exclude_linked_sibling
     # Direct _suggestions check when only a sibling carries the barcode skips the entire group
     product = manager.products.product(RICE_ALT)
     assert manager._suggestions(product, RICE_ALT) == []
+
+
+# ----------------------------------------- security, sync & storage hardening
+
+
+async def test_product_catalog_security_and_caching(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_ws_client: Any,
+    aioclient_mock: AiohttpClientMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """URL encoding, HTTPS image filter, body/JSON limits, language refresh, priority errors, LRU & unlearn."""
+    manager = hass.data[DOMAIN]
+
+    # 1. Special characters in barcode are percent-encoded (no traversal/query/fragment injection)
+    evil = "../../cgi/search.pl?foo=1#frag"
+    encoded = "..%2F..%2Fcgi%2Fsearch.pl%3Ffoo%3D1%23frag"
+    for url in (OFF, *OTHERS):
+        aioclient_mock.get(url.format(encoded), status=404, json={"status": 0})
+    assert await manager.products._async_fetch(evil, "en") is None
+    assert len(aioclient_mock.mock_calls) == 4
+    for call in aioclient_mock.mock_calls:
+        req_url = call[1]
+        assert "%2F" in req_url.raw_path
+        assert "%3F" in req_url.raw_path
+        assert "%23" in req_url.raw_path
+        assert "/cgi/" not in req_url.raw_path
+        assert dict(req_url.query) == {"lc": "en"}
+        assert req_url.fragment == ""
+
+    # 2. Non-HTTPS image URLs stripped; HTTPS preserved
+    for bad_img in ("javascript:alert(1)", "http://example.com/a.jpg", "data:image/png;base64,xx"):
+        parsed = products_mod.parse_product(
+            {"product_name": "X", "image_front_small_url": bad_img}, "openfoodfacts", "lebensmittel", "en"
+        )
+        assert parsed["image_url"] is None
+    good = products_mod.parse_product(
+        {"product_name": "X", "image_front_small_url": "https://images.openfoodfacts.org/x.jpg"},
+        "openfoodfacts",
+        "lebensmittel",
+        "en",
+    )
+    assert good["image_url"] == "https://images.openfoodfacts.org/x.jpg"
+
+    # 3. Malformed JSON, non-dict JSON, oversized Content-Length & oversized body fail without caching
+    aioclient_mock.clear_requests()
+    bad_codes = [
+        ("5000000000018", {"text": "{not json"}),
+        ("5000000000025", {"json": ["not", "a", "dict"]}),
+        ("5000000000032", {"text": "{}", "headers": {"Content-Length": str(products_mod.MAX_RESPONSE_BYTES + 1)}}),
+        ("5000000000049", {"text": "x" * (products_mod.MAX_RESPONSE_BYTES + 10)}),
+    ]
+    for code, kwargs in bad_codes:
+        aioclient_mock.get(OFF.format(code), status=200, **kwargs)
+        for url in OTHERS:
+            aioclient_mock.get(url.format(code), status=404, json={"status": 0})
+        res = await manager.products.async_lookup(code, "en", dt_util.utcnow())
+        assert res["offline"] is True
+        assert code not in manager.products.entries
+
+    # 4. Higher-priority DB error prevents caching lower-priority DB stub
+    prio_code = "5000000000056"
+    aioclient_mock.get(OFF.format(prio_code), status=500, text="error")
+    aioclient_mock.get(OTHERS[0].format(prio_code), status=404, json={"status": 0})
+    aioclient_mock.get(OTHERS[1].format(prio_code), status=404, json={"status": 0})
+    aioclient_mock.get(
+        OTHERS[2].format(prio_code),
+        json={"status": 1, "product": {"product_name": "Lower Priority Stub"}},
+    )
+    prio_res = await manager.products.async_lookup(prio_code, "en", dt_util.utcnow())
+    assert prio_res["offline"] is True
+    assert prio_code not in manager.products.entries
+
+    # 5. Explicit language switch refreshes cached product; omitted language reuses cache
+    aioclient_mock.clear_requests()
+    _mock_off(aioclient_mock, RICE, RICE_PRODUCT)
+    client = await hass_ws_client(hass)
+    await _ws(client, {"type": "prep_assistent/barcode/lookup", "barcode": RICE, "language": "de"})
+    assert aioclient_mock.call_count == 4
+    await _ws(client, {"type": "prep_assistent/barcode/lookup", "barcode": RICE})
+    assert aioclient_mock.call_count == 4
+    await _ws(client, {"type": "prep_assistent/barcode/lookup", "barcode": RICE, "language": "da"})
+    assert aioclient_mock.call_count == 8
+
+    # 6. Global LRU cap bounds total catalog size including learned entries, protecting active codes
+    monkeypatch.setattr(products_mod, "MAX_CATALOG_ENTRIES", 3)
+    manager.products.entries.clear()
+    base_ts = dt_util.utcnow()
+    manager.products.entries["unlearned_old"] = {
+        "product": dict(products_mod.EMPTY_PRODUCT, name="Old"),
+        "fetched_at": (base_ts - timedelta(days=5)).isoformat(),
+        "last_used_at": (base_ts - timedelta(days=5)).isoformat(),
+    }
+    manager.products.entries["learned_protected"] = {
+        "learned": {"name": "Keep Me"},
+        "last_used_at": (base_ts - timedelta(days=4)).isoformat(),
+    }
+    manager.products.entries["learned_old"] = {
+        "learned": {"name": "Evict Me"},
+        "last_used_at": (base_ts - timedelta(days=3)).isoformat(),
+    }
+    manager.products.learn(
+        "learned_new",
+        {"name": "New Item"},
+        protected_codes={"learned_protected"},
+    )
+    assert len(manager.products.entries) == 3
+    assert "unlearned_old" not in manager.products.entries
+    assert "learned_protected" in manager.products.entries
+    assert "learned_new" in manager.products.entries
+
+    # 7. Explicit barcode removal unlearns when unused, keeps when sibling uses it, delete retains learned
+    list_id = next(iter(manager.lists))
+    i1 = manager.create_item(
+        list_id, {"name": "Pasta", "unit": "kg", "quantity": 1, "barcodes": [RICE, RICE_ALT]}
+    )
+    i2 = manager.create_item(
+        list_id, {"name": "Pasta", "unit": "kg", "quantity": 1, "barcodes": [RICE]}
+    )
+    assert manager.products.entries[RICE]["learned"]["name"] == "Pasta"
+    assert manager.products.entries[RICE_ALT]["learned"]["name"] == "Pasta"
+
+    # Removing RICE_ALT (not on i2) clears learned; removing RICE (still on i2) retains learned
+    manager.update_item(i1["id"], {"barcodes": []})
+    assert "learned" not in manager.products.entries.get(RICE_ALT, {})
+    assert manager.products.entries[RICE]["learned"]["name"] == "Pasta"
+
+    # Deleting i2 retains learned data for future scans
+    manager.delete_item(i2["id"])
+    assert manager.products.entries[RICE]["learned"]["name"] == "Pasta"
+
+
+async def test_auth_gating_and_context_forwarding(
+    hass: HomeAssistant,
+    frozen_berlin: FrozenDateTimeFactory,
+    hass_ws_client: Any,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    hass_read_only_access_token: str,
+) -> None:
+    """Admin-only gates block non-admin users on reload/override while allowing defaults & automations."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "warning_days": 30,
+            "notify_time": "08:00:00",
+            CONF_EXTERNAL_TODO_ENTITY: EXTERNAL_TODO,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Register mock todo services that capture call.context.user_id
+    contexts: list[str | None] = []
+    for ent in (EXTERNAL_TODO, SECOND_EXTERNAL_TODO):
+        hass.states.async_set(
+            ent,
+            "0",
+            {"supported_features": int(TodoListEntityFeature.CREATE_TODO_ITEM)},
+        )
+
+    async def handle_get(call: ServiceCall) -> ServiceResponse:
+        contexts.append(call.context.user_id)
+        target = call.data["entity_id"]
+        target_id = target[0] if isinstance(target, list) else target
+        return {target_id: {"items": []}}
+
+    async def handle_add(call: ServiceCall) -> None:
+        contexts.append(call.context.user_id)
+
+    hass.services.async_register(
+        "todo", "get_items", handle_get, supports_response=SupportsResponse.ONLY
+    )
+    hass.services.async_register("todo", "add_item", handle_add)
+
+    await _add(hass, name="Rice", unit="kg", quantity=0, target_quantity=2)
+
+    ro_client = await hass_ws_client(hass, hass_read_only_access_token)
+    admin_client = await hass_ws_client(hass)
+
+    # Non-admin WS blocked from templates/reload and non-default sync override
+    err_reload = await _ws_error(ro_client, {"type": "prep_assistent/templates/reload"})
+    assert err_reload["code"] == "unauthorized"
+
+    err_override = await _ws_error(
+        ro_client,
+        {"type": "prep_assistent/shopping_list/sync", "entity_id": SECOND_EXTERNAL_TODO},
+    )
+    assert err_override["code"] == "unauthorized"
+    assert err_override["translation_key"] == "admin_required"
+
+    # Non-admin WS allowed to sync default configured entity (and forwards user_id)
+    contexts.clear()
+    res_default = await _ws(ro_client, {"type": "prep_assistent/shopping_list/sync"})
+    assert res_default["entity_id"] == EXTERNAL_TODO
+    assert res_default["added"] == 1
+    assert contexts == [hass_read_only_user.id, hass_read_only_user.id]
+
+    # Non-admin WS allowed when explicitly passing the already-configured entity
+    res_same = await _ws(
+        ro_client, {"type": "prep_assistent/shopping_list/sync", "entity_id": EXTERNAL_TODO}
+    )
+    assert res_same["entity_id"] == EXTERNAL_TODO
+
+    # Non-admin service calls blocked on reload_templates and non-default sync override
+    ro_ctx = Context(user_id=hass_read_only_user.id)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "reload_templates", {}, blocking=True, context=ro_ctx
+        )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "sync_shopping_list",
+            {"entity_id": SECOND_EXTERNAL_TODO},
+            blocking=True,
+            context=ro_ctx,
+        )
+
+    # Admin user and automation (user_id=None) succeed on both
+    for ctx in (Context(user_id=hass_admin_user.id), Context()):
+        await hass.services.async_call(DOMAIN, "reload_templates", {}, blocking=True, context=ctx)
+        await hass.services.async_call(
+            DOMAIN,
+            "sync_shopping_list",
+            {"entity_id": SECOND_EXTERNAL_TODO},
+            blocking=True,
+            context=ctx,
+        )
+    await _ws(admin_client, {"type": "prep_assistent/templates/reload"})
+
+
+async def test_input_validation_i18n_and_yaml_safety(
+    hass: HomeAssistant, entry: MockConfigEntry, hass_ws_client: Any
+) -> None:
+    """Finite float guards, bounded ints/lengths, datetime iso_date, i18n safety."""
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(vol.Invalid):
+            schemas.QUANTITY(bad)
+        with pytest.raises(vol.Invalid):
+            schemas.DELTA(bad)
+        with pytest.raises(vol.Invalid):
+            schemas.PACKS(bad)
+
+    # Bounded shelf life & barcodes list
+    with pytest.raises(vol.Invalid):
+        schemas.OPTIONAL_DAYS(36501)
+    assert schemas.OPTIONAL_DAYS(36500) == 36500
+    assert schemas.iso_date(datetime(2026, 10, 20, 12, 0)) == "2026-10-20"
+    too_many = [f"400000000{i:04d}" for i in range(51)]
+    with pytest.raises(vol.Invalid):
+        schemas.barcode_list(too_many)
+
+    # Template parser rejects non-finite numbers and out-of-range defaults
+    with pytest.raises(TemplateError):
+        parse_template(
+            {"name": "Bad", "items": [{"name": "Water", "fixed": float("inf")}]}, "user", "bad"
+        )
+    with pytest.raises(TemplateError):
+        parse_template(
+            {"name": "Bad", "items": [{"name": "Water", "per_person": float("nan")}]}, "user", "bad"
+        )
+    with pytest.raises(TemplateError):
+        parse_template({"name": "Bad", "default_persons": 101, "items": []}, "user", "bad")
+    with pytest.raises(TemplateError):
+        parse_template({"name": "Bad", "default_days": 0, "items": []}, "user", "bad")
+
+    # WS list description > 500 chars rejected
+    client = await hass_ws_client(hass)
+    err = await _ws_error(
+        client,
+        {"type": "prep_assistent/list/create", "name": "Too long", "description": "x" * 501},
+    )
+    assert err["code"] == "invalid_format"
+
+    # i18n guards: non-finite plural count and single-pass placeholder substitution
+    assert plural_category("ru", float("nan")) == "other"
+    assert plural_category("en", float("inf")) == "other"
+    assert _format("{a} {b}", {"a": "{b}", "b": "VAL"}) == "{b} VAL"
+
+
+async def test_external_sync_edge_cases_and_options_validation(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Disambiguation, large/paren units, upfront/mid-sync failures, race guard & options flow."""
+    manager = hass.data[DOMAIN]
+    pantry_id = manager.default_list()["id"]
+    car_id = manager.create_list("Car", "")["id"]
+
+    # Cross-list duplicate names ("Water" in Pantry & Car) and same-list different units
+    await _add(hass, name="Water", list=pantry_id, unit="l", quantity=0, target_quantity=10)
+    await _add(hass, name="Water", list=car_id, unit="l", quantity=0, target_quantity=3)
+    await _add(hass, name="Water", list=pantry_id, unit="pcs", quantity=0, target_quantity=2)
+    # Parenthetical unit and large quantity
+    await _add(hass, name="Beans", list=pantry_id, unit="can (400g)", quantity=0, target_quantity=4)
+    await _add(hass, name="Matches", list=pantry_id, unit="pcs", quantity=0, target_quantity=1_000_000)
+
+    assert shopping_summary({"name": "Matches", "missing": 1_000_000, "unit": "pcs"}) == "Matches (1000000 pcs)"
+    assert "beans" in todo_match_keys("Beans (4 can (400g))")
+
+    _, add_calls = _register_mock_todo(hass, {EXTERNAL_TODO: []})
+
+    res = await manager.async_sync_shopping_list(EXTERNAL_TODO)
+    # Clean sync preserves exact 4-key response contract
+    assert set(res.keys()) == {"entity_id", "added", "skipped", "items"}
+    assert res["added"] == 5
+    assert res["skipped"] == 0
+    assert "Water – Pantry (10 l)" in res["items"]
+    assert "Water – Car (3 l)" in res["items"]
+    assert "Water – Pantry (2 pcs)" in res["items"]
+    assert "Beans (4 can (400g))" in res["items"]
+    assert "Matches (1000000 pcs)" in res["items"]
+
+    # Second sync skips all 5 cleanly
+    res2 = await manager.async_sync_shopping_list(EXTERNAL_TODO)
+    assert res2 == {"entity_id": EXTERNAL_TODO, "added": 0, "skipped": 5, "items": []}
+
+    # Upfront target validation: missing, unavailable, unknown, read-only
+    for bad_target in ("todo.does_not_exist", "todo.unavail", "todo.unknown", "todo.readonly"):
+        if bad_target == "todo.unavail":
+            hass.states.async_set(bad_target, "unavailable", {"supported_features": 1})
+        elif bad_target == "todo.unknown":
+            hass.states.async_set(bad_target, "unknown", {"supported_features": 1})
+        elif bad_target == "todo.readonly":
+            hass.states.async_set(bad_target, "0", {"supported_features": 0})
+        with pytest.raises(PrepError) as exc:
+            await manager.async_sync_shopping_list(bad_target)
+        assert exc.value.key == "invalid_external_todo"
+
+    # Mid-sync failure (HomeAssistantError) and mid-sync unavailable drop return partial result
+    hass.states.async_set(
+        SECOND_EXTERNAL_TODO,
+        "0",
+        {"supported_features": int(TodoListEntityFeature.CREATE_TODO_ITEM)},
+    )
+    add_attempts = 0
+
+    async def flaky_get(call: ServiceCall) -> ServiceResponse:
+        return {SECOND_EXTERNAL_TODO: {"items": []}}
+
+    async def flaky_add(call: ServiceCall) -> None:
+        nonlocal add_attempts
+        add_attempts += 1
+        if add_attempts == 2:
+            raise HomeAssistantError("boom")
+        if add_attempts == 3:
+            hass.states.async_set(SECOND_EXTERNAL_TODO, "unavailable", {"supported_features": 1})
+
+    hass.services.async_register(
+        "todo", "get_items", flaky_get, supports_response=SupportsResponse.ONLY
+    )
+    hass.services.async_register("todo", "add_item", flaky_add)
+    partial = await manager.async_sync_shopping_list(SECOND_EXTERNAL_TODO)
+    assert partial["added"] == 2
+    assert len(partial["failed"]) >= 2
+    assert "error" in partial
+
+    # Race condition: item bought while todo.get_items awaits is skipped
+    rice_id = await _add(hass, name="Oats", list=pantry_id, unit="kg", quantity=0, target_quantity=2)
+    pushed: list[str] = []
+
+    async def racing_get(call: ServiceCall) -> ServiceResponse:
+        manager.mark_bought([rice_id])
+        return {EXTERNAL_TODO: {"items": []}}
+
+    async def racing_add(call: ServiceCall) -> None:
+        pushed.append(call.data["item"])
+
+    hass.states.async_set(
+        EXTERNAL_TODO, "0", {"supported_features": int(TodoListEntityFeature.CREATE_TODO_ITEM)}
+    )
+    # Remove the other 5 items so only Oats is missing before the race
+    for iid in [i for i in list(manager.items) if i != rice_id]:
+        manager.delete_item(iid)
+    hass.services.async_register(
+        "todo", "get_items", racing_get, supports_response=SupportsResponse.ONLY
+    )
+    hass.services.async_register("todo", "add_item", racing_add)
+    race_res = await manager.async_sync_shopping_list(EXTERNAL_TODO)
+    assert race_res["added"] == 0
+    assert pushed == []
+
+    # Options flow server-side validation rejects self and non-todo entities
+    flow = PrepOptionsFlow()
+    flow.hass = hass
+    flow.handler = entry.entry_id
+    base_opts = {
+        "warning_days": 30,
+        "notify_time": "08:00:00",
+        "persistent_notification": True,
+        "household_persons": 2,
+        "kcal_per_day": 2200,
+        "water_per_day": 2.0,
+        CONF_EXTERNAL_TODO_AUTO_SYNC: False,
+    }
+    res_self = await flow.async_step_init({**base_opts, CONF_EXTERNAL_TODO_ENTITY: TODO})
+    assert res_self["type"] == "form"
+    assert res_self["errors"][CONF_EXTERNAL_TODO_ENTITY] == "external_todo_self"
+
+    res_bad = await flow.async_step_init(
+        {**base_opts, CONF_EXTERNAL_TODO_ENTITY: "sensor.not_a_todo"}
+    )
+    assert res_bad["type"] == "form"
+    assert res_bad["errors"][CONF_EXTERNAL_TODO_ENTITY] == "invalid_external_todo"
+
+
+async def test_storage_durability_corruption_guard_migration_and_splits(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_berlin: FrozenDateTimeFactory,
+) -> None:
+    """Atomic writes, .corrupt.* guard, malformed record sanitization, rollback precedence & legacy splits."""
+    # 1. Corrupt backup present + Store.async_load() returning None aborts setup
+    storage_dir = Path(hass.config.path(".storage"))
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    corrupt_file = storage_dir / f"{STORAGE_KEY}.corrupt.2026-10-20T00-00-00"
+    corrupt_file.write_text("{broken", encoding="utf-8")
+    try:
+        corrupt_entry = MockConfigEntry(domain=DOMAIN, options={})
+        corrupt_entry.add_to_hass(hass)
+        with patch.object(Store, "async_load", return_value=None):
+            assert not await hass.config_entries.async_setup(corrupt_entry.entry_id)
+            await hass.async_block_till_done()
+        assert corrupt_entry.state is ConfigEntryState.SETUP_ERROR
+        await hass.config_entries.async_unload(corrupt_entry.entry_id)
+        await hass.config_entries.async_remove(corrupt_entry.entry_id)
+    finally:
+        corrupt_file.unlink(missing_ok=True)
+
+    # 2. Malformed records sanitize/quarantine safely + fork<->upstream rollback precedence
+    hass_storage[DOMAIN] = {
+        "version": 1,
+        "key": DOMAIN,
+        "data": {
+            "lists": [
+                {"id": "l1", "name": "Pantry", "description": "", "created_at": "2026-01-01T00:00:00+00:00"},
+                {"bad": "list"},
+            ],
+            "items": [
+                "not_a_dict",
+                {"name": "Missing ID", "list_id": "l1"},
+                _base_storage_item(
+                    "i_malformed",
+                    "Sanitized",
+                    quantity=None,
+                    target_quantity=-5,
+                    expiry_date="not-a-date",
+                    shelf_life_days=99999,
+                    barcode="ALT-BÄR 1",
+                ),
+                _base_storage_item(
+                    "i_rollback",
+                    "Rollback",
+                    barcode=RICE_ALT,
+                    barcodes=[RICE, RICE_ALT],
+                ),
+            ],
+            "categories": [],
+        },
+    }
+    entry = MockConfigEntry(domain=DOMAIN, options={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager = hass.data[DOMAIN]
+    assert manager._store._atomic_writes is True
+    assert set(manager.items.keys()) == {"i_malformed", "i_rollback"}
+
+    sanitized = manager.items["i_malformed"]
+    assert sanitized["quantity"] == 0.0
+    assert sanitized["target_quantity"] is None
+    assert sanitized["expiry_date"] is None
+    assert sanitized["shelf_life_days"] is None
+    assert sanitized["barcodes"] == ["ALT-BÄR 1"]
+
+    rollback = manager.items["i_rollback"]
+    assert rollback["barcode"] == RICE_ALT
+    assert rollback["barcodes"][0] == RICE_ALT
+    assert RICE in rollback["barcodes"]
+
+    # Summary does not crash on sanitized items
+    assert "stock" in manager.summary()
+
+    # 3. Splitting legacy non-standard barcode in open_item and scan_add succeeds
+    manager.update_item("i_malformed", {"quantity": 3.0, "expiry_date": _iso(60)})
+    opened = manager.open_item("i_malformed")
+    assert opened["opened_date"] == TODAY.isoformat()
+    assert opened["barcodes"] == ["ALT-BÄR 1"]
+
+    split_scan = manager.scan_add("ALT-BÄR 1", "i_malformed", packs=1, expiry_date=_iso(90))
+    assert split_scan["new_batch"] is True
+    assert split_scan["item"]["barcodes"] == ["ALT-BÄR 1"]
+
+    # 4. scan_add without expiry on an opened batch creates a new unopened batch
+    unopened = manager.scan_add("ALT-BÄR 1", opened["id"], packs=1, expiry_date=None)
+    assert unopened["new_batch"] is True
+    assert unopened["item"]["opened_date"] is None
+
+
+async def test_toctou_optimistic_concurrency_and_summary_cache(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    frozen_berlin: FrozenDateTimeFactory,
+    hass_ws_client: Any,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """TOCTOU re-check in async_add_barcode, expected_updated_at conflict, and summary() caching."""
+    manager = hass.data[DOMAIN]
+    list_id = next(iter(manager.lists))
+    client = await hass_ws_client(hass)
+
+    # 1. TOCTOU re-check: item created during awaited lookup is incremented instead of duplicated
+    manager.products.entries[RICE] = {
+        "learned": {"name": "Rice", "unit": "kg", "category": "lebensmittel"},
+        "last_used_at": dt_util.utcnow().isoformat(),
+    }
+
+    async def slow_lookup(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        manager.create_item(
+            list_id, {"name": "Rice", "unit": "kg", "quantity": 1, "barcodes": [RICE]}
+        )
+        return {
+            "product": {"name": "Rice", "size": 2000, "size_unit": "g"},
+            "offline": False,
+        }
+
+    with patch.object(manager.products, "async_lookup", side_effect=slow_lookup):
+        res = await manager.async_add_barcode(RICE, packs=2)
+    assert res["created"] is False
+    assert res["known"] is True
+    assert len(manager.items) == 1
+    assert res["item"]["quantity"] == 3.0
+
+    # Learned product pack_amount conversion when creating new item via async_add_barcode
+    manager.delete_item(res["item"]["id"])
+    manager.products.entries[RICE_ALT] = {
+        "product": {**products_mod.EMPTY_PRODUCT, "name": "Rice 2kg", "size": 2000, "size_unit": "g"},
+        "learned": {"name": "Rice", "unit": "kg", "category": "lebensmittel"},
+        "fetched_at": dt_util.utcnow().isoformat(),
+    }
+    created_res = await manager.async_add_barcode(RICE_ALT, packs=2)
+    assert created_res["created"] is True
+    assert created_res["amount"] == 4.0
+    assert created_res["item"]["quantity"] == 4.0
+
+    # 2. Optimistic concurrency: stale expected_updated_at fails with item_conflict
+    item_id = created_res["item"]["id"]
+    current_ts = manager.items[item_id]["updated_at"]
+    conflict = await _ws_error(
+        client,
+        {
+            "type": "prep_assistent/item/update",
+            "item_id": item_id,
+            "quantity": 9,
+            "expected_updated_at": "2020-01-01T00:00:00+00:00",
+        },
+    )
+    assert conflict["translation_key"] == "item_conflict"
+
+    ok = await _ws(
+        client,
+        {
+            "type": "prep_assistent/item/update",
+            "item_id": item_id,
+            "quantity": 9,
+            "expected_updated_at": current_ts,
+        },
+    )
+    assert ok["quantity"] == 9.0
+
+    # 3. summary() caches across calls, returns shallow copies, invalidates on mutation/options/date
+    manager.update_item(item_id, {"expiry_date": _iso(31)})
+    s1 = manager.summary()
+    cache_ref = manager._summary_cache
+    assert cache_ref is not None
+    # Mutating returned list does not corrupt internal cache
+    s1["stock"].clear()
+    s2 = manager.summary()
+    assert manager._summary_cache is cache_ref
+    assert len(s2["stock"]) == 1
+    assert s2["expiring"] == []
+
+    # Invalidates on mutation (HA sensors synchronously repopulate cache at the new revision)
+    manager.update_item(item_id, {"quantity": 5})
+    assert manager._summary_cache is not cache_ref
+    assert manager._summary_cache is None or manager._summary_cache[0] != cache_ref[0]
+    s3 = manager.summary()
+    assert s3["stock"][0]["quantity"] == 5
+
+    # Invalidates on option change (warning_days 30 -> 40 makes +31d item expiring)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "warning_days": 40}
+    )
+    s4 = manager.summary()
+    assert [i["id"] for i in s4["expiring"]] == [item_id]
+
+    # Invalidates on date change (ticking +1 day moves +31d item inside 30d window if reset)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "warning_days": 30}
+    )
+    assert manager.summary()["expiring"] == []
+    frozen_berlin.tick(timedelta(days=1))
+    s5 = manager.summary()
+    assert [i["id"] for i in s5["expiring"]] == [item_id]
+
 

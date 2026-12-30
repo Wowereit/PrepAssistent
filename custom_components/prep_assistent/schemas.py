@@ -2,18 +2,35 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+import math
 from typing import Any
 
 import voluptuous as vol
 
 from .products import normalize_barcode
 
+MAX_BARCODES_PER_ITEM = 50
+MAX_SHELF_LIFE_DAYS = 36500
+
+
+def finite_float(value: Any) -> float:
+    """Akzeptiert endliche Zahlen und weist NaN sowie Infinity ab."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("expected a number") from err
+    if not math.isfinite(num):
+        raise vol.Invalid("value must be finite")
+    return num
+
 
 def iso_date(value: Any) -> str | None:
-    """Akzeptiert date/ISO-String, leere Werte werden zu None."""
+    """Akzeptiert date/datetime/ISO-String, leere Werte werden zu None."""
     if value in (None, ""):
         return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
     try:
@@ -44,18 +61,22 @@ def barcode_list(value: Any) -> list[str]:
         if code not in seen:
             seen.add(code)
             result.append(code)
+            if len(result) > MAX_BARCODES_PER_ITEM:
+                raise vol.Invalid(f"too many barcodes (max {MAX_BARCODES_PER_ITEM})")
     return result
 
 
-QUANTITY = vol.All(vol.Coerce(float), vol.Range(min=0))
+QUANTITY = vol.All(finite_float, vol.Range(min=0))
+DELTA = finite_float
 OPTIONAL_QUANTITY = vol.Any(None, "", QUANTITY)
-OPTIONAL_DAYS = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=0)))
+OPTIONAL_DAYS = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_SHELF_LIFE_DAYS)))
 NAME = vol.All(str, vol.Strip, vol.Length(min=1, max=200))
+DESCRIPTION = vol.All(str, vol.Length(max=500))
 LOCATION = vol.All(str, vol.Strip, vol.Length(min=1, max=100))
 ICON = vol.All(str, vol.Strip, vol.Length(max=100))
 ITEM_IDS = vol.All([str], vol.Length(min=1))
 OPTIONAL_BARCODE = vol.Any(None, "", barcode)
-PACKS = vol.All(vol.Coerce(float), vol.Range(min=0.001, max=10000))
+PACKS = vol.All(finite_float, vol.Range(min=0.001, max=10000))
 
 # Gemeinsam änderbare Felder bei Mehrfachauswahl
 BULK_FIELDS: dict[vol.Marker, Any] = {
@@ -85,7 +106,7 @@ ITEM_FIELDS: dict[vol.Marker, Any] = {
 
 LIST_FIELDS: dict[vol.Marker, Any] = {
     vol.Optional("name"): NAME,
-    vol.Optional("description"): vol.All(str, vol.Length(max=500)),
+    vol.Optional("description"): DESCRIPTION,
 }
 
 PERSONS = vol.All(vol.Coerce(int), vol.Range(min=1, max=100))

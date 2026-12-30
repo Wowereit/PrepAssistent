@@ -18,6 +18,8 @@ from .manager import PrepError, PrepManager
 from .schemas import (
     BULK_FIELDS,
     DAYS,
+    DELTA,
+    DESCRIPTION,
     ICON,
     ITEM_FIELDS,
     ITEM_IDS,
@@ -105,7 +107,7 @@ def ws_subscribe(
     {
         vol.Required("type"): "prep_assistent/list/create",
         vol.Required("name"): NAME,
-        vol.Optional("description", default=""): str,
+        vol.Optional("description", default=""): DESCRIPTION,
     }
 )
 @callback
@@ -149,6 +151,7 @@ def ws_item_create(manager: PrepManager, msg: dict[str, Any]) -> Any:
         vol.Required("type"): "prep_assistent/item/update",
         vol.Required("item_id"): str,
         vol.Optional("list_id"): str,
+        vol.Optional("expected_updated_at"): str,
         **ITEM_FIELDS,
     }
 )
@@ -158,14 +161,18 @@ def ws_item_update(manager: PrepManager, msg: dict[str, Any]) -> Any:
     changes = _fields(msg, ITEM_FIELDS)
     if "list_id" in msg:
         changes["list_id"] = msg["list_id"]
-    return manager.update_item(msg["item_id"], changes)
+    return manager.update_item(
+        msg["item_id"],
+        changes,
+        expected_updated_at=msg.get("expected_updated_at"),
+    )
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "prep_assistent/item/adjust",
         vol.Required("item_id"): str,
-        vol.Required("delta"): vol.Coerce(float),
+        vol.Required("delta"): DELTA,
     }
 )
 @callback
@@ -352,6 +359,7 @@ def ws_template_apply(manager: PrepManager, msg: dict[str, Any]) -> Any:
 @websocket_api.websocket_command(
     {vol.Required("type"): "prep_assistent/templates/reload", LANGUAGE: str}
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def ws_templates_reload(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -433,8 +441,24 @@ async def ws_shopping_list_sync(
     if manager is None:
         _send_not_loaded(connection, msg["id"])
         return
+    override = msg.get("entity_id")
+    if (
+        override
+        and override.strip().lower() != (manager.external_todo_entity or "").lower()
+        and not (connection.user and connection.user.is_admin)
+    ):
+        connection.send_error(
+            msg["id"],
+            "unauthorized",
+            manager.tr("error.admin_required"),
+            translation_key="admin_required",
+            translation_domain=DOMAIN,
+        )
+        return
     try:
-        result = await manager.async_sync_shopping_list(msg.get("entity_id"))
+        result = await manager.async_sync_shopping_list(
+            override, context=connection.context(msg)
+        )
     except PrepError as err:
         connection.send_error(
             msg["id"],

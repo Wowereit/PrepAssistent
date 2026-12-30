@@ -78,12 +78,23 @@ def _error(manager: PrepManager, key: str, **params: Any) -> ServiceValidationEr
 
 def _resolve_list(manager: PrepManager, ref: str | None) -> dict[str, Any]:
     if ref is None:
-        if not manager.lists:
+        if (default := manager.default_list()) is None:
             raise _error(manager, "no_list")
-        return min(manager.lists.values(), key=lambda lst: lst["created_at"])
+        return default
     if (lst := manager.find_list(ref)) is None:
         raise _error(manager, "list_ref_not_found", list=ref)
     return lst
+
+
+async def _require_admin_if_user(
+    hass: HomeAssistant, manager: PrepManager, call: ServiceCall
+) -> None:
+    """Erlaubt System-/Automationsaufrufe (user_id is None) sowie Admins; sperrt normale Benutzer."""
+    if call.context.user_id is None:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None or not user.is_admin:
+        raise _error(manager, "admin_required")
 
 
 @callback
@@ -169,8 +180,11 @@ def async_register(hass: HomeAssistant) -> None:
 
     async def sync_shopping_list(call: ServiceCall) -> ServiceResponse:
         manager = _manager(hass)
+        override = call.data.get("entity_id")
+        if override and override.strip().lower() != (manager.external_todo_entity or "").lower():
+            await _require_admin_if_user(hass, manager, call)
         try:
-            return await manager.async_sync_shopping_list(call.data.get("entity_id"))
+            return await manager.async_sync_shopping_list(override, context=call.context)
         except PrepError as err:
             raise ServiceValidationError(manager.error_text(err)) from err
 
@@ -178,7 +192,9 @@ def async_register(hass: HomeAssistant) -> None:
         return await _manager(hass).async_check_expiry()
 
     async def reload_templates(call: ServiceCall) -> None:
-        await _manager(hass).async_reload_templates()
+        manager = _manager(hass)
+        await _require_admin_if_user(hass, manager, call)
+        await manager.async_reload_templates()
 
     hass.services.async_register(
         DOMAIN, SERVICE_ADD_ITEM, add_item, ADD_ITEM_SCHEMA, SupportsResponse.OPTIONAL
